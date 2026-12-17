@@ -113,14 +113,9 @@ button,a,input,select,textarea,summary {
 .skip-link:focus {
   top:8px
 }
-@media screen {
-  :root:not(:has(.site-header :focus-visible, .nav-account[open])) {
-    --header-offset:var(--header-scroll-offset,0px)
-  }
-}
 .site-header {
   position:sticky;
-  top:var(--header-offset,0px);
+  top:0;
   z-index:10;
   height:auto;
   min-height:56px;
@@ -128,6 +123,28 @@ button,a,input,select,textarea,summary {
   gap:22px;
   background:var(--site-bar-bg);
   border-bottom:1px solid var(--line)
+}
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
+  @media screen and (forced-colors:none) {
+    .site-header {
+      background:rgb(255 255 255 / 52%);
+      border-bottom-color:rgb(var(--paper-ink) / 16%);
+      box-shadow:inset 0 -1px rgb(255 255 255 / 46%), 0 4px 20px rgb(var(--shadow-rgb) / 5%);
+      -webkit-backdrop-filter:blur(20px) saturate(155%);
+      backdrop-filter:blur(20px) saturate(155%)
+    }
+    :root[data-theme="dark"] .site-header {
+      background:rgb(17 21 28 / 64%);
+      box-shadow:inset 0 -1px rgb(255 255 255 / 5%), 0 4px 20px rgb(0 0 0 / 12%)
+    }
+  }
+}
+@media (prefers-reduced-transparency:reduce) {
+  :root .site-header, :root[data-theme="dark"] .site-header {
+    background:var(--site-bar-bg);
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none
+  }
 }
 .brand {
   display:flex;
@@ -291,30 +308,6 @@ p {
   letter-spacing:.12em;
   font-weight:650;
   color:var(--muted)
-}
-.hero {
-  background:transparent;
-  color:var(--ink);
-  padding:12px 0 36px;
-  margin-bottom:24px;
-  border-radius:0;
-  box-shadow:none;
-  border-bottom:1px solid var(--line)
-}
-.hero h1 {
-  font-size:clamp(30px,4vw,44px);
-  line-height:1.2;
-  max-width:none;
-  margin:12px 0
-}
-.hero p {
-  color:var(--muted)
-}
-.hero .eyebrow {
-  color:var(--muted)
-}
-.hero .actions {
-  margin-top:22px
 }
 :root :is(.panel, .auth-card, .app-card, .account-website, .analytics-filter,
           .analytics-card, .metric, .restriction-dialog) {
@@ -525,7 +518,7 @@ footer a {
   gap:28px
 }
 .account-sidebar {
-  top:calc(var(--site-header-height) + var(--header-offset,0px) + 24px);
+  top:calc(var(--site-header-height) + 24px);
   padding-top:3px
 }
 .account-nav {
@@ -537,7 +530,7 @@ footer a {
   border:1px solid transparent;
   border-radius:8px
 }
-.account-nav a:hover,.account-nav a[aria-current=location] {
+.account-nav a:is(:hover,:focus-visible) {
   background:var(--soft);
   color:var(--brand);
   border-color:var(--line);
@@ -570,14 +563,11 @@ footer a {
 .account-identity .avatar {
   border:3px solid var(--line)
 }
-.account-disclosure,.account-profile-form,.account-login-names,.account-logout-row,.account-page .avatar-color-form {
+.account-disclosure,.account-logout-row,.account-page .avatar-color-form {
   border-color:var(--line)
 }
-.account-page input[readonly],.account-aliases span,.account-identifier .mono,.account-empty {
+.account-page input[readonly],.account-identifier .mono,.account-empty {
   background:var(--bg)
-}
-.account-aliases span {
-  border-color:var(--line)
 }
 .account-website dl {
   margin:0
@@ -694,11 +684,12 @@ footer a {
     position:static
   }
   .account-nav {
-    display:flex;
-    flex-wrap:wrap;
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
     gap:8px
   }
   .account-nav a {
+    justify-content:center;
     background:var(--paper);
     border-color:var(--line)
   }
@@ -709,7 +700,17 @@ footer a {
     gap:14px
   }
 }
+.account-nav a[aria-current="page"] {
+  background:var(--paper);
+  color:var(--brand);
+  border-color:rgb(var(--paper-blue) / 40%);
+  box-shadow:inset 3px 0 var(--brand), 0 3px 10px rgb(var(--shadow-rgb) / 7%);
+  text-decoration:none
+}
 @media(max-width:600px) {
+  .account-nav {
+    grid-template-columns:repeat(2,minmax(0,1fr))
+  }
   .site-header {
     padding:6px 12px;
     flex-wrap:wrap;
@@ -741,12 +742,6 @@ footer a {
   }
   .container {
     padding:28px 16px 40px
-  }
-  .hero {
-    padding:6px 0 28px
-  }
-  .hero h1 {
-    font-size:30px
   }
   .auth-card {
     padding:24px 20px;

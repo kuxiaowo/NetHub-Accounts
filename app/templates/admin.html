@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t("管理 · NetHub Accounts") }}{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='user-search') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='edit-dialog') }}">{% endblock %}
 {% block content %}
 {% if view == 'users' %}
 <section class="panel" id="users">
@@ -15,7 +15,11 @@
   <div class="table-wrap"><table class="admin-users-table"><thead><tr><th>ID</th><th>{{ t("用户名") }}</th><th>{{ t("昵称") }}</th><th>{{ t("已使用网站") }}</th><th>{{ t("状态") }}</th><th>{{ t("操作") }}</th></tr></thead><tbody>
   {% for user in users %}<tr>
     <td>{{ user.id }}</td><td>{{ user.username }}{% if user.is_system_admin %} <span class="badge">{{ t("系统管理员") }}</span>{% endif %}</td><td>{{ user.nickname }}</td><td class="user-sites">{{ membership_map.get(user.id, [])|join("、") or "-" }}</td><td class="user-status">{{ t("启用") if user.is_active else t("停用") }}</td>
-    <td><a class="button tiny secondary" href="{{ url_for('web.admin_edit_user', user_id=user.id, q=query, page=page, per_page=per_page) }}" aria-label="{{ t('编辑用户 {username}', username=user.username) }}">{{ t("编辑") }}</a>
+    <td><button type="button" class="button tiny secondary" aria-haspopup="dialog" aria-controls="edit-user-dialog"
+      data-edit-url="{{ url_for('web.admin_edit_user', user_id=user.id, q=query, page=page, per_page=per_page) }}"
+      data-reset-url="{{ url_for('web.reset_nickname', user_id=user.id, q=query, page=page, per_page=per_page) }}"
+      data-identity="{{ user.nickname }} · @{{ user.username }} · ID {{ user.id }}"
+      aria-label="{{ t('编辑用户 {username}', username=user.username) }}">{{ t("编辑") }}</button>
     <button class="button tiny secondary" type="button" data-restriction-url="{{ url_for('governance.restrict', user_id=user.id) }}" data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-display-name="{{ user.nickname }}" aria-haspopup="dialog" aria-controls="restriction-dialog">{{ t("账号限制") }}</button>
     <p class="field-help">{{ t("邮箱：") }}{{ t('已验证') if user.email_verified_at else t('未验证') }}</p>
     {% if not user.is_active %}<form method="post" action="{{ url_for('web.admin_delete_user', user_id=user.id) }}" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button tiny danger" type="submit" data-confirm="{{ t("永久删除该停用账号？此操作不可恢复。") }}">{{ t("永久删除") }}</button></form>{% endif %}</td>
@@ -27,6 +31,7 @@
     {% if page < total_pages %}<a class="button tiny secondary" href="{{ url_for('web.admin', q=query, page=page + 1, per_page=per_page, _anchor='users') }}">{{ t("下一页") }}</a>{% endif %}
   </nav>{% endif %}
 </section>
+{% include "admin_edit_user.html" %}
 <dialog id="restriction-dialog" class="restriction-dialog" aria-labelledby="restriction-title" aria-describedby="restriction-user">
   <div class="restriction-dialog-heading"><h2 id="restriction-title">{{ t("账号限制") }}</h2><button class="restriction-close" type="button" data-close-restriction aria-label="{{ t("关闭账号限制表单") }}">×</button></div>
   <p id="restriction-user" class="restriction-user"></p>
@@ -84,4 +89,4 @@
 {% else %}<div class="empty">{{ t('暂无申请') }}</div>{% endfor %}</section>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='admin.js', v='school-1') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='admin.js', v='edit-dialog') }}" defer></script>{% endblock %}

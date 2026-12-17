@@ -20,8 +20,8 @@
   <link rel="stylesheet" href="{{url_for('static', filename='console.css')}}">
   {% block head %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', filename='preferences.css', v='compact-header') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='refresh.css', v='scroll-distance') }}">
-  <script blocking="render" src="{{ url_for('static', filename='preferences.js', v='scroll-distance') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='refresh.css', v='sticky-header') }}">
+  <script blocking="render" src="{{ url_for('static', filename='preferences.js', v='sticky-header') }}"></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">{{ t("跳到内容") }}</a>
@@ -82,7 +82,7 @@
     {{ show_flashes() }}
     {% block content %}{% endblock %}
   </main>{% if console %}</div>{% endif %}
-  <footer><span>{{ t("一个账号，连接 NetHub。") }}</span><a href="{{ url_for('governance.policy') }}"{% if request.endpoint == 'governance.policy' %} aria-current="page"{% endif %}>{{ t("账号与隐私") }}</a></footer>
+  <footer><a href="{{ url_for('governance.policy') }}"{% if request.endpoint == 'governance.policy' %} aria-current="page"{% endif %}>{{ t("账号与隐私") }}</a></footer>
   {% block scripts %}{% endblock %}
 </body>
 </html>

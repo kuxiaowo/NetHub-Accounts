@@ -1,16 +1,26 @@
 {% extends "base.html" %}
 {% block title %}NetHub Accounts{% endblock %}
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='home.css', v='3') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='home.css', v='square-apps') }}">
 {% endblock %}
 {% block content %}
-<section class="hero">
-  <h1>{{ t("一个账号，连接校园。") }}</h1>
-  <p>{{ t("管理资料，访问你的应用。") }}</p>
-  <div class="actions">
-    {% if current_user %}<a class="button" href="{{ url_for('web.account') }}">{{ t("管理账号") }}</a>
-    {% else %}<a class="button" href="{{ url_for('web.login') }}">{{ t("登录") }}</a>{% endif %}
-  </div>
+<section class="identity-card" aria-labelledby="identity-name">
+  {% if current_user %}
+    <div class="avatar identity-avatar" aria-hidden="true" data-avatar-fallback="{{ current_user.nickname[:1]|upper }}">
+      <img src="{{ url_for('web.public_avatar', subject=current_user.sub) }}" alt="">
+    </div>
+    <div class="identity-info">
+      <div class="identity-heading">
+        <h1 id="identity-name" dir="auto">{{ current_user.nickname }}</h1>
+        <span class="identity-role">{{ t("系统管理员") if current_user.is_system_admin else t("普通用户") }}</span>
+      </div>
+      <bdi class="identity-username" dir="ltr">@{{ current_user.username }}</bdi>
+    </div>
+    <a class="button" href="{{ url_for('web.account') }}">{{ t("管理账号") }}</a>
+  {% else %}
+    <h1 class="identity-info" id="identity-name">NetHub Accounts</h1>
+    <a class="button" href="{{ url_for('web.login') }}">{{ t("登录") }}</a>
+  {% endif %}
 </section>
 <section aria-labelledby="apps-title">
   <div class="section-heading"><h2 id="apps-title">{{ t("应用") }}</h2>{% if current_user %}<span class="muted">{{ t('{count} 个已使用', count=memberships|length) }}</span>{% endif %}</div>
@@ -21,7 +31,7 @@
       <article class="app-card">
         <div class="app-card-copy">
           <div><h3>{{ name }}</h3>{% if current_user %}<p>{{ t('已关联') if client.client_id in memberships else t('尚未使用') }}</p>{% endif %}</div>
-          {% if client.launch_uri %}<a class="button small" href="{{ client.launch_uri }}">{{ t("打开") }}<span aria-hidden="true"> ↗</span></a>{% endif %}
+          {% if client.launch_uri %}<a class="button small" href="{{ client.launch_uri }}" aria-label="{{ t('打开 {name}', name=name) }}"><span class="open-label">{{ t("打开") }}</span><span aria-hidden="true">↗</span></a>{% endif %}
         </div>
         {% if client.launch_uri %}<a class="app-preview" href="{{ client.launch_uri }}" aria-label="{{ t('打开 {name}', name=name) }}">{% else %}<div class="app-preview" aria-hidden="true">{% endif %}
           {% if meta.get('preview') %}<img src="{{ url_for('static', filename=meta['preview']) }}" alt="" loading="lazy">{% else %}<span>{{ t("暂无网页预览") }}</span>{% endif %}

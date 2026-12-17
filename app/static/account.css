@@ -29,7 +29,57 @@
 .disclosure-hint { color: var(--muted); font-weight: 400; font-size: 12px; }
 .account-disclosure-body { padding: 0 0 24px; }
 .account-page .field-help { font-weight: 400; font-size: 12px; line-height: 1.7; }
-.account-profile-form { padding-top: 24px; border-top: 1px solid #e8edf3; gap: 20px; }
+.profile-info { display: block; margin: 0; font-size: 15px; }
+.profile-info > div {
+  display: grid;
+  grid-template-columns: clamp(76px, 14vw, 146px) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.profile-info dt { font-size: 14px; color: var(--muted); }
+.profile-info dd {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.profile-info small { display: block; margin-top: 4px; }
+#profile .flash { overflow-wrap: anywhere; }
+.edit-nickname {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: var(--brand);
+  background: var(--soft);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.edit-nickname:hover { border-color: currentColor; }
+#nickname-dialog {
+  width: min(420px, 100% - 32px);
+  padding: clamp(20px, 5vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow-lift);
+}
+#nickname-dialog::backdrop { background: rgb(12 22 42 / 40%); backdrop-filter: blur(5px); }
+#nickname-dialog h2 { margin: 0 0 8px; font-size: 20px; }
+#nickname-dialog input { font-size: 16px; font-weight: 400; }
+#nickname-help { margin: -6px 0 10px; }
+.nickname-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .account-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .account-fields > label { min-width: 0; }
 .account-page input[readonly] { background: #f5f7fb; color: var(--muted); }
@@ -41,12 +91,8 @@
 .account-danger-link { color: var(--danger); font-size: 13px; }
 .avatar-format-help { margin: -6px 0 0; }
 .account-password-form > .field-help { margin: 0; }
-.account-login-names { padding: 20px 0; border-top: 1px solid #e8edf3; }
 .account-panel h3 { font-size: 14px; }
-.account-login-names h3, .account-logout-row h3 { margin: 0; }
-.account-login-names p { margin: 5px 0 12px; }
-.account-aliases { display: flex; flex-wrap: wrap; gap: 8px; }
-.account-aliases span { background: #f4f6fa; border: 1px solid #e8edf3; border-radius: 7px; padding: 5px 10px; font-size: 13px; overflow-wrap: anywhere; max-width: 100%; }
+.account-logout-row h3 { margin: 0; }
 .account-identifier .mono { margin: 8px 0 0; overflow-wrap: anywhere; padding: 12px; background: #f5f7fb; border-radius: 8px; }
 .account-logout-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-top: 20px; border-top: 1px solid #e8edf3; }
 .account-logout-row p { margin: 5px 0 0; font-size: 12px; color: var(--muted); }

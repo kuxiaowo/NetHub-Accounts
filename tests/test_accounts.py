@@ -31,6 +31,28 @@ def login(client, username="alice", password="password-123", next_url="/"):
     )
 
 
+def test_account_sidebar_renders_one_page_at_a_time(app, client):
+    with app.app_context():
+        create_user()
+    assert login(client).status_code == 302
+    for view in ("profile", "email", "security", "websites"):
+        page = client.get("/account", query_string={"view": view, "next": "/oauth/authorize"})
+        assert page.status_code == 200
+        assert page.text.count('class="panel account-panel"') == 1
+        assert f'<section id="{view}"' in page.text
+        assert f'data-account-view="{view}" aria-current="page"' in page.text
+        assert 'view=security&amp;next=/oauth/authorize' in page.text
+    assert '<section id="profile"' in client.get("/account?view=unknown").text
+    security = client.get("/account?view=security").text
+    assert "<summary>UID</summary>" in security and "<summary>修改密码</summary>" in security
+    assert "可用登录名" not in security and "账号标识" not in security
+    error = client.post("/account", data={
+        "csrf_token": csrf_from(page), "action": "password", "new_password": "mismatch",
+    })
+    assert '<section id="security"' in error.text
+    assert "两次输入的新密码不一致" in error.text
+
+
 def oauth_client(client_id: str) -> OAuth2Client:
     item = OAuth2Client(
         client_id=client_id,
@@ -117,6 +139,8 @@ def test_admin_reset_forces_password_change_and_revokes_sessions(app, client):
         assert db.session.scalars(select(WebSession).where(WebSession.user_id == admin_id)).all()
 
     account_page = target_client.get("/account")
+    assert '<section id="security"' in account_page.text
+    assert 'class="account-disclosure password-disclosure" open' in account_page.text
     changed = target_client.post(
         "/account",
         data={
@@ -227,11 +251,12 @@ def test_user_search_and_password_edit_keep_the_selected_page(app, client):
     params = {"q": "DEMO", "page": 2, "per_page": 1}
     html = unescape(client.get("/admin", query_string=params).text)
     assert "找到 2 个用户" in html and "测试成员乙" in html and "测试成员甲" not in html
-    assert 'name="temporary_password"' not in html
-    edit_url = html.split(f'href="/admin/users/{user_id}/edit', 1)[1].split('"', 1)[0]
+    assert '<dialog id="edit-user-dialog"' in html and 'name="temporary_password"' in html
+    assert "返回用户列表" not in html and f'href="/admin/users/{user_id}/edit' not in html
+    edit_url = html.split(f'data-edit-url="/admin/users/{user_id}/edit', 1)[1].split('"', 1)[0]
     edit_url = f"/admin/users/{user_id}/edit" + edit_url
-    edit = client.get(edit_url)
-    assert "测试成员乙" in edit.text and 'name="temporary_password"' in edit.text
+    assert client.get(edit_url).location.startswith("/admin?")
+    edit = client.get("/admin", query_string=params)
     invalid = client.post(
         edit_url, data={"csrf_token": csrf_from(edit), "temporary_password": "short"}
     )

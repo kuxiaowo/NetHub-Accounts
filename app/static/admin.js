@@ -7,6 +7,23 @@ document.querySelectorAll("form[data-confirm], button[data-confirm]").forEach((f
 });
 
 (() => {
+  const dialog = document.getElementById("edit-user-dialog");
+  if (!dialog) return;
+  const password = dialog.querySelector("#edit-password");
+  const reset = dialog.querySelector("#edit-reset-nickname");
+  document.querySelectorAll("[data-edit-url]").forEach((button) => {
+    button.addEventListener("click", () => {
+      dialog.querySelector("#edit-identity").textContent = button.dataset.identity;
+      password.action = button.dataset.editUrl;
+      reset.action = button.dataset.resetUrl;
+      dialog.showModal();
+    });
+  });
+  dialog.querySelector(".restriction-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => password.reset());
+})();
+
+(() => {
   const t = window.nethubT || ((text) => text);
   const dialog = document.getElementById("restriction-dialog");
   if (!dialog) return;

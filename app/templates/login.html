@@ -4,7 +4,6 @@
 {% block content %}
 <section class="auth-card">
   <h1>{{ t("登录 NetHub") }}</h1>
-  <p>{{ t("请使用学校分配的用户名和密码登录。") }}</p>
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="next" value="{{ request.values.get('next', '') }}">
