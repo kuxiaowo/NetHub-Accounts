@@ -54,12 +54,29 @@ def test_review_flow_and_service_visibility(app, client):
         return post(client, "/account", action="nickname", nickname=name, username="tampered")
 
     assert post(client, url, field="is_active", enabled="0").status_code == 403
+    page = client.get("/account").text
+    profile = page.split('<section id="profile"', 1)[1].split("</section>", 1)[0]
+    summary, dialog = profile.split('<dialog id="nickname-dialog"', 1)
+    assert "<input" not in summary
+    assert "<bdi>student</bdi>" in summary and "<bdi>Student</bdi>" in summary
+    assert 'aria-controls="nickname-dialog"' in summary and 'name="nickname"' in dialog
     assert submit("新昵称").status_code == 303
-    assert submit("覆盖").status_code == 409
+    pending = client.get("/account").text
+    assert 'role="status">已提交审核' in pending and '待审核昵称 · <bdi>新昵称</bdi>' in pending
+    assert '<dialog id="nickname-dialog"' in pending
+    assert submit("新昵称").status_code == 409
+    assert submit("最新申请").status_code == 303
+    assert post(admin, "/admin/nicknames/1", decision="approved").status_code == 409
+    with app.app_context():
+        old = db.session.get(NicknameRequest, 1)
+        assert old.status == "cancelled" and old.decided_at is not None
+        active = db.session.scalars(select(NicknameRequest).filter_by(status="pending")).one()
+        assert active.nickname == "最新申请"
     assert status()["nickname"] == "Student" and status()["username"] == "student"
-    assert "新昵称" in admin.get("/admin?view=reviews").text
-    for index, decision in enumerate(["rejected", "approved"], start=1):
-        if index == 2:
+    queue = admin.get("/admin?view=reviews").text
+    assert "最新申请" in queue and "新昵称" not in queue
+    for index, decision in enumerate(["rejected", "approved"], start=2):
+        if decision == "approved":
             assert submit("审核通过").status_code == 303
         review = f"/admin/nicknames/{index}"
         assert post(client, review, decision=decision).status_code == 403
@@ -67,13 +84,16 @@ def test_review_flow_and_service_visibility(app, client):
         assert response.status_code == 303
         assert response.headers["X-Nethub-Operation"] == "admin.nickname." + decision
         assert post(admin, review, decision=decision).status_code == 409
-        assert status()["nickname"] == ("Student" if index == 1 else "审核通过")
+        assert status()["nickname"] == ("Student" if decision == "rejected" else "审核通过")
+        page = client.get("/account").text
+        assert '<dialog id="nickname-dialog"' in page
+        assert ('<bdi>审核通过</bdi>' in page) == (decision == "approved")
     assert admin.get("/admin?view=history").status_code == 200
     assert submit("再次申请").status_code == 303
     assert post(admin, reset).status_code == 303
     assert status()["nickname"] == "student"
     with app.app_context():
-        assert db.session.get(NicknameRequest, 3).status == "cancelled"
+        assert db.session.get(NicknameRequest, 4).status == "cancelled"
     assert "https://wiki.test/" in client.get("/").text
     assert admin.get("/admin?view=applications").status_code == 200
     assert post(admin, url, field="show_on_homepage", enabled="0").status_code == 303

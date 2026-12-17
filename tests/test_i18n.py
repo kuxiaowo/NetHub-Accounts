@@ -91,7 +91,8 @@ def test_english_account_does_not_translate_user_content(app, client):
     assert login(client).status_code == 302
     page = client.get("/account?lang=en")
     assert page.status_code == 200
-    assert 'value="登录"' in page.text
+    assert '<bdi>登录</bdi>' in page.text and 'value="登录"' in page.text
+    assert "New nickname" in page.text and ">Confirm</button>" in page.text
     assert "Email verification" in page.text and "invitations" not in page.text
     assert 'name="csrf_token"' in page.text
 

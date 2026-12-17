@@ -23,44 +23,23 @@
     }
   }
 
-  function setupScrollingHeader(header) {
-    let height = 0;
-    let hidden = 0;
-    function setHidden(pixels) {
-      const next = Math.max(0, Math.min(height, pixels));
-      if (next === hidden) return;
-      hidden = next;
-      root.style.setProperty('--header-scroll-offset', -hidden + 'px');
-    }
+  function trackHeaderHeight(header) {
     const setHeaderHeight = () => {
-      const fractionHidden = height ? hidden / height : 0;
-      height = Math.ceil(header.getBoundingClientRect().height);
+      const height = Math.ceil(header.getBoundingClientRect().height);
       root.style.setProperty('--site-header-height', height + 'px');
-      setHidden(Math.min(window.scrollY, fractionHidden * height));
     };
     setHeaderHeight();
     new ResizeObserver(setHeaderHeight).observe(header);
-    let previousScrollY = window.scrollY;
-    window.addEventListener('scroll', () => {
-      const y = Math.max(0, Math.min(window.scrollY, root.scrollHeight - window.innerHeight));
-      setHidden(Math.min(y, hidden + (y - previousScrollY)));
-      previousScrollY = y;
-    }, { passive: true });
-    return pixels => {
-      previousScrollY = window.scrollY;
-      setHidden(Math.min(previousScrollY, pixels));
-    };
   }
 
-  function setupLanguageSwitch(header, restoreHeaderOffset) {
+  function setupLanguageSwitch(header) {
     const control = document.querySelector('.language-toggle');
     const key = 'nethub-language-position';
     const sections = Array.from(document.querySelectorAll('main section'));
     const disclosures = Array.from(document.querySelectorAll('main details'));
     function savePosition(destination) {
       const url = new URL(destination);
-      const headerBounds = header.getBoundingClientRect();
-      const readingLine = headerBounds.bottom + 24;
+      const readingLine = header.getBoundingClientRect().bottom + 24;
       const section = sections.find(el => {
         const rect = el.getBoundingClientRect();
         return rect.top <= readingLine && rect.bottom > readingLine;
@@ -68,7 +47,6 @@
       const position = {
         path: url.pathname, language: url.searchParams.get('lang'),
         x: window.scrollX, y: window.scrollY,
-        hiddenHeader: Math.max(0, -headerBounds.top),
         atBottom: window.scrollY > 0 && window.scrollY + window.innerHeight >= root.scrollHeight - 1,
         section: sections.indexOf(section), top: section?.getBoundingClientRect().top,
         open: disclosures.map(el => el.open),
@@ -89,7 +67,6 @@
         if (position.atBottom) y = root.scrollHeight;
         else if (y > 0 && section) y = window.scrollY + section.getBoundingClientRect().top - position.top;
         window.scrollTo({ left: position.x, top: y, behavior: 'instant' });
-        restoreHeaderOffset(position.hiddenHeader ?? 0);
       };
       restore();
       // Native fragment navigation can run after DOMContentLoaded.
@@ -116,8 +93,8 @@
     remember('nethub-language', root.lang === 'en' ? 'en' : 'zh');
     applyColor();
     const header = document.querySelector('.site-header');
-    const restoreHeaderOffset = setupScrollingHeader(header);
-    setupLanguageSwitch(header, restoreHeaderOffset);
+    trackHeaderHeight(header);
+    setupLanguageSwitch(header);
     const themeSwitch = document.querySelector('[data-theme-toggle]');
     themeSwitch.hidden = false;
     themeSwitch.addEventListener('click', () => {
@@ -125,17 +102,14 @@
       remember('nethub-theme', theme);
       applyColor();
     });
-    const sectionLinks = Array.from(document.querySelectorAll('.account-nav a[href^="#"]'));
-    if (sectionLinks.length) {
-      const updateSection = () => {
-        const active = sectionLinks.find(link => link.hash === location.hash) || sectionLinks[0];
-        for (const link of sectionLinks) {
-          if (link === active) link.setAttribute('aria-current', 'location');
-          else link.removeAttribute('aria-current');
-        }
-      };
-      window.addEventListener('hashchange', updateSection);
-      updateSection();
+    // Email confirmations and older bookmarks still use account fragments.
+    if (location.hash) {
+      const links = document.querySelectorAll('.account-nav [data-account-view]');
+      const match = Array.from(links).find(link => link.dataset.accountView === location.hash.slice(1));
+      if (match) {
+        if (match.hasAttribute('aria-current')) history.replaceState(history.state, '', match.href);
+        else location.replace(match.href);
+      }
     }
     const menu = document.querySelector('details.nav-account');
     if (menu) {

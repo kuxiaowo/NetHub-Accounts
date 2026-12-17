@@ -485,12 +485,12 @@ def admin_reset_password(user_id: int):
         abort(404)
     list_params = _admin_list_params()
     if request.method != "POST":
-        return render_template("admin_edit_user.html", target=target, list_params=list_params)
+        return redirect(url_for("web.admin", _anchor="users", **list_params))
     try:
         password_hash = hash_password(request.form.get("temporary_password", ""))
     except ValueError as exc:
-        flash(str(exc), "error")
-        return render_template("admin_edit_user.html", target=target, list_params=list_params), 400
+        flash(str(exc), "users:error")
+        return admin(), 400
     if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
         if not account_repository().reset_password(
             target.id, password_hash, g.current_user.id, client_ip()
@@ -757,12 +757,23 @@ def submit_nickname():
         user = db.session.get(User, g.current_user.id, populate_existing=True)
         if not user or not user.is_active or user.must_change_password:
             abort(403)
-        if name == user.nickname or db.session.scalar(
-            select(NicknameRequest.id).filter_by(user_id=user.id, status="pending")
-        ):
-            abort(409, "昵称没有变化或已有申请待审核。")
-        db.session.add(NicknameRequest(user_id=user.id, nickname=name))
-        audit("nickname.submitted", target=user)
+        previous = db.session.scalar(
+            select(NicknameRequest).filter_by(user_id=user.id, status="pending")
+        )
+        if name == user.nickname or (previous and name == previous.nickname):
+            abort(409, "昵称没有变化。")
+        if previous:
+            # Keep distinct IDs so a stale review page cannot approve a new request.
+            previous.status = "cancelled"
+            previous.decided_at = utc_now()
+            db.session.flush()
+        item = NicknameRequest(user_id=user.id, nickname=name)
+        db.session.add(item)
+        db.session.flush()
+        details = {"request": item.id}
+        if previous:
+            details["supersedes"] = previous.id
+        audit("nickname.submitted", target=user, details=details)
     flash("已提交审核，审核期间沿用当前昵称。", "success")
     return redirect(url_for("web.account"), code=303)
 
@@ -799,7 +810,7 @@ def review_nickname(item_id):
     with write_lock():
         item = db.get_or_404(NicknameRequest, item_id)
         if item.status != "pending":
-            abort(409)
+            abort(409, "这条昵称申请已失效，请刷新审核列表。")
         target = db.get_or_404(User, item.user_id)
         if action == "approved":
             if not target.is_active:
@@ -825,7 +836,8 @@ def reset_nickname(user_id):
             dict(status="cancelled", decided_at=utc_now(), reviewer_sub=g.current_user.sub)
         )
         audit("admin.nickname.reset", target=target)
-    return redirect(url_for("web.admin", q=target.username), code=303)
+    flash("已恢复默认昵称。", "users:success")
+    return redirect(url_for("web.admin", _anchor="users", **_admin_list_params()), code=303)
 
 
 @web.post("/admin/applications/<int:item_id>")

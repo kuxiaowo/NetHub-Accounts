@@ -46,9 +46,12 @@
   background: rgba(20, 33, 61, .45);
 }
 
-body.restriction-dialog-open {
+body.restriction-dialog-open, body:has(#edit-user-dialog[open]) {
   overflow: hidden;
 }
+#edit-user-dialog::backdrop { backdrop-filter: blur(5px); }
+#edit-user-dialog .field-help { margin: 0; }
+#edit-reset-nickname { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); justify-items: start; }
 
 .restriction-dialog-heading {
   display: flex;
