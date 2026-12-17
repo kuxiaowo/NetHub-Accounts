@@ -232,7 +232,7 @@ def health():
 @web.route("/register", methods=["GET", "POST"])
 def register():
     if g.current_user:
-        return redirect(url_for("web.account"))
+        return redirect(safe_next(request.values.get("next"), url_for("web.account")))
     if not current_app.config["REGISTRATION_ENABLED"]:
         return render_template("register.html", disabled=True), 403
     next_url = safe_next(request.values.get("next"))

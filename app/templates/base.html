@@ -32,8 +32,9 @@
     </a>
     <nav aria-label="{{ t("主导航") }}">
       {% if not current_user %}
-        <a href="{{ url_for('web.login') }}"{% if request.endpoint == 'web.login' %} aria-current="page"{% endif %}>{{ t("登录") }}</a>
-        {% if registration_enabled %}<a href="{{ url_for('web.register') }}"{% if request.endpoint == 'web.register' %} aria-current="page"{% endif %}>{{ t("注册") }}</a>{% endif %}
+        {% set auth_next = (request.values.get('next') or none) if request.endpoint in ('web.login', 'web.register') else none %}
+        <a href="{{ url_for('web.login', next=auth_next) }}"{% if request.endpoint == 'web.login' %} aria-current="page"{% endif %}>{{ t("登录") }}</a>
+        {% if registration_enabled %}<a href="{{ url_for('web.register', next=auth_next, invite=request.args.get('invite') if request.endpoint == 'web.register' else none) }}"{% if request.endpoint == 'web.register' %} aria-current="page"{% endif %}>{{ t("注册") }}</a>{% endif %}
       {% endif %}
       <div class="header-preferences">
         {% block language_switch %}<a class="preference-control language-toggle" href="{{ language_url('zh' if language == 'en' else 'en') }}" hreflang="{{ 'zh-CN' if language == 'en' else 'en' }}" aria-label="{{ t('切换到中文') if language == 'en' else 'Switch to English' }}">{{ t('中文') if language == 'en' else 'EN' }}</a>{% endblock %}

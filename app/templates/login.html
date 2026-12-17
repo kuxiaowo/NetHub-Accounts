@@ -8,7 +8,7 @@
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="next" value="{{ request.values.get('next', '') }}">
-    <label>{{ t("用户名") }}<input name="username" autocomplete="username" required autofocus></label>
+    <label>{{ t("用户名") }}<input name="username" value="{{ request.form.get('username', '') }}" autocomplete="username" required autofocus></label>
     <label>{{ t("密码") }}<input type="password" name="password" autocomplete="current-password" required></label>
     <div class="cf-turnstile" data-language="{{ 'en' if language == 'en' else 'zh-cn' }}" data-sitekey="{{ config.TURNSTILE_SITE_KEY }}" data-action="login"></div>
     <button class="button full" type="submit">{{ t("登录") }}</button>

@@ -145,6 +145,18 @@ def test_registration_can_be_disabled(app, client):
     assert client.get("/register").status_code == 403
 
 
+def test_signed_in_registration_resumes_local_destination(app, client):
+    with app.app_context():
+        create_user()
+    assert login(client).status_code == 302
+    destination = "/oauth/authorize?client_id=wiki&state=one%2Btwo&nonce=123"
+    for target, expected in [(None, "/account"), ("https://other.test/", "/account"),
+                             (destination, destination)]:
+        response = client.get("/register", query_string={"next": target} if target else {})
+        assert response.status_code == 302
+        assert response.location == expected
+
+
 def test_login_rejects_external_next_url(app, client):
     with app.app_context():
         create_user()

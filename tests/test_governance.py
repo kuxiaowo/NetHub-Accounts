@@ -5,8 +5,16 @@ import pytest
 from sqlalchemy import select
 
 from app.extensions import db
-from app.governance import cipher, create_invitation, request_verification
-from app.models import EmailJob, EmailVerification, Invitation, User, utc_now
+from app.governance import cipher, create_invitation, deliver_email_jobs, request_verification
+from app.models import (
+    AppMembership,
+    BackchannelJob,
+    EmailJob,
+    EmailVerification,
+    Invitation,
+    User,
+    utc_now,
+)
 from tests.conftest import create_user, csrf_from
 
 
@@ -62,6 +70,163 @@ def test_account_shows_only_own_invitations_and_revokes_in_place(app, client):
     assert client.post(other_url, data=form).status_code == 404
     assert client.post(own_url, data=form).headers["Location"] == "/account#invitations"
     assert "已撤销" in client.get("/account").text
+
+
+@pytest.mark.parametrize("state", ["revoked_at", "redeemed_at", "expires_at"])
+def test_language_switch_does_not_offer_an_unusable_invitation(app, client, state):
+    from tests.test_accounts import login
+
+    with app.test_request_context():
+        item, raw = create_invitation(eligible().id)
+        setattr(item, state, utc_now())
+        db.session.commit()
+    login(client)
+    response = client.post(
+        "/account/invitations/display?lang=en",
+        data={"invite": raw, "csrf_token": csrf_from(client.get("/account"))},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert raw not in response.text
+    assert 'id="invitations"' in response.text
+
+
+@pytest.mark.parametrize("count", [30, 31, 60])
+def test_invitation_pager_links_only_to_existing_pages(app, client, count):
+    from tests.test_accounts import login
+
+    with app.app_context():
+        admin = create_user(admin=True)
+        now = utc_now()
+        db.session.add_all([
+            Invitation(inviter_id=admin.id, issued_day=(now - timedelta(days=i)).date().isoformat(),
+                       token_hash=f"{i:064x}", expires_at=now + timedelta(days=7))
+            for i in range(count)
+        ])
+        db.session.commit()
+    login(client)
+    first = client.get("/admin/invitations")
+    assert first.status_code == 200 and first.text.count("<tr><td>") == 30
+    assert ('href="/admin/invitations?page=2"' in first.text) == (count > 30)
+    if count > 30:
+        second = client.get("/admin/invitations?page=2")
+        assert second.status_code == 200 and second.text.count("<tr><td>") == count - 30
+        assert 'href="/admin/invitations?page=1"' in second.text
+        assert 'href="/admin/invitations?page=3"' not in second.text
+
+
+@pytest.mark.parametrize(("action", "linked", "message"), [
+    ("ban", False, "Account banned."),
+    ("ban", True, "Account banned. Sign-out notifications have been queued."),
+    ("unban", True, "Account ban lifted."),
+    ("suspend_invitation", True, "Invitation privileges suspended."),
+    ("restore_invitation", True, "Invitation privileges restored."),
+])
+def test_restriction_feedback_matches_action_and_queue(app, client, action, linked, message):
+    from tests.test_accounts import login, oauth_client
+
+    with app.app_context():
+        create_user(admin=True)
+        target = create_user("member")
+        target_id = target.id
+        target.is_active = action != "unban"
+        target.invitation_suspended = action == "restore_invitation"
+        if linked:
+            db.session.add_all([
+                oauth_client("todo"), AppMembership(user_id=target_id, client_id="todo"),
+            ])
+        db.session.commit()
+    login(client)
+    response = client.post(
+        f"/admin/users/{target_id}/restriction",
+        data={"action": action, "reason": "test",
+              "csrf_token": csrf_from(client.get("/admin?lang=en"))},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200 and f">{message}</div>" in response.text
+    with app.app_context():
+        jobs = db.session.scalars(select(BackchannelJob).where(BackchannelJob.user_id == target_id))
+        assert [job.client_id for job in jobs] == (["todo"] if action == "ban" and linked else [])
+
+
+def test_admin_displays_expired_invitation_suspension_as_restored(app, client):
+    from tests.test_accounts import login
+
+    with app.app_context():
+        create_user(admin=True)
+        member = create_user("member")
+        member.invitation_suspended = True
+        member.invitation_suspended_until = utc_now() - timedelta(seconds=1)
+        permanent = create_user("permanent")
+        permanent.invitation_suspended = True
+        member_id, permanent_id = member.id, permanent.id
+        db.session.commit()
+    login(client)
+    page = client.get("/admin?q=member")
+    assert "；邀请：正常" in page.text
+    with app.app_context():
+        member = db.session.get(User, member_id)
+        assert not member.invitation_suspended and member.invitation_suspended_until is None
+        assert db.session.get(User, permanent_id).invitation_suspended
+
+
+@pytest.mark.parametrize("replace_in_flight", [False, True])
+def test_mail_ack_survives_deleted_account_and_job_id_reuse(
+    app, client, monkeypatch, replace_in_flight,
+):
+    from types import SimpleNamespace
+
+    from tests.test_accounts import login
+
+    keys = []
+    with app.app_context():
+        create_user("manager", admin=True)
+    login(client, username="manager")
+    csrf = csrf_from(client.get("/admin"))
+    with app.test_request_context():
+        user_id = create_user().id
+        request_verification(user_id, "alice@example.test")
+        first_job_id = db.session.scalar(select(EmailJob.id))
+        db.session.get(User, user_id).is_active = False
+        db.session.commit()
+
+        def enqueue_replacement():
+            request_verification(create_user("other").id, "other@example.test")
+            assert db.session.scalar(select(EmailJob.id)) == first_job_id
+
+        def post(_url, *, headers, **_kwargs):
+            keys.append(headers["Idempotency-Key"])
+            if len(keys) == 1:
+                response = client.post(f"/admin/users/{user_id}/delete", data={"csrf_token": csrf})
+                assert response.status_code == 302
+                if replace_in_flight:
+                    # A second worker leases the new job while the first awaits its receipt.
+                    with app.app_context(), app.test_request_context():
+                        enqueue_replacement()
+                        other = db.session.get(EmailJob, first_job_id)
+                        other.status, other.attempts = "sending", 1
+                        other.lease_until = utc_now() + timedelta(seconds=60)
+                        db.session.commit()
+            return SimpleNamespace(status_code=503 if len(keys) == 2 else 202)
+
+        monkeypatch.setattr("app.governance.requests.post", post)
+        deliver_email_jobs(limit=1)
+        if replace_in_flight:
+            other = db.session.get(EmailJob, first_job_id)
+            assert other.status == "sending" and other.attempts == 1 and other.payload_encrypted
+            other.lease_until = utc_now()
+            db.session.commit()
+        else:
+            assert db.session.get(EmailJob, first_job_id) is None
+            enqueue_replacement()
+        deliver_email_jobs(limit=1)
+        replacement = db.session.get(EmailJob, first_job_id)
+        assert replacement.status == "pending" and replacement.payload_encrypted
+        replacement.next_attempt_at = utc_now()
+        db.session.commit()
+        deliver_email_jobs(limit=1)
+        assert db.session.get(EmailJob, first_job_id).status == "sent"
+        assert keys[0] != keys[1] == keys[2]
 
 
 def test_verification_get_does_not_consume_and_post_is_one_time(app, client):

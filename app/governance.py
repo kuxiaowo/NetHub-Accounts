@@ -255,6 +255,7 @@ def deliver_email_jobs(limit=5):
                 job.payload_encrypted,
                 job.attempts,
             )
+            idempotency_key = f"nethub-email-{verification.token_hash}"
         error = ""
         try:
             link = cipher().decrypt(payload.encode()).decode()
@@ -263,7 +264,7 @@ def deliver_email_jobs(limit=5):
                 timeout=15,
                 headers={
                     "Authorization": "Bearer " + current_app.config["RESEND_API_KEY"],
-                    "Idempotency-Key": f"nethub-email-{job_id}",
+                    "Idempotency-Key": idempotency_key,
                 },
                 json={
                     "from": current_app.config["MAIL_FROM"],
@@ -279,8 +280,12 @@ def deliver_email_jobs(limit=5):
         except Exception:
             error = "mail_delivery_failed"
         with write_lock():
+            # Account deletion can cascade to this job and SQLite can reuse its ID.
             job = db.session.get(EmailJob, job_id, populate_existing=True)
-            if job.status != "sending" or job.attempts != attempt:
+            if (
+                job is None or job.payload_encrypted != payload
+                or job.status != "sending" or job.attempts != attempt
+            ):
                 continue
             job.error_code, job.lease_until = error, None
             job.status = ("failed" if attempt >= 3 else "pending") if error else "sent"
@@ -293,18 +298,17 @@ def restore_expired_bans():
     if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") != "sqlite":
         return
     now = utc_now()
-    if not db.session.scalar(
-        select(User.id).where(User.banned_until.is_not(None), User.banned_until <= now).limit(1)
-    ):
+    expired_ban = (User.banned_until <= now) & User.merged_into_user_id.is_(None)
+    expired_suspension = User.invitation_suspended_until <= now
+    if not db.session.scalar(select(User.id).where(expired_ban | expired_suspension).limit(1)):
         return
     db.session.execute(
+        update(User).where(expired_ban).values(is_active=True, banned_until=None, ban_reason="")
+    )
+    db.session.execute(
         update(User)
-        .where(
-            User.banned_until.is_not(None),
-            User.banned_until <= now,
-            User.merged_into_user_id.is_(None),
-        )
-        .values(is_active=True, banned_until=None, ban_reason="")
+        .where(expired_suspension)
+        .values(invitation_suspended=False, invitation_suspended_until=None)
     )
     db.session.commit()
 
@@ -375,15 +379,19 @@ def personal_governance_details(user: User) -> dict:
 @admin_required
 def invitation_relations():
     page = max(1, request.args.get("page", 1, type=int))
-    items = db.session.scalars(
-        select(Invitation).order_by(Invitation.id.desc()).limit(30).offset((page - 1) * 30)
+    page_size = 30
+    rows = db.session.scalars(
+        select(Invitation).order_by(Invitation.id.desc()).limit(page_size + 1)
+        .offset((page - 1) * page_size)
     ).all()
+    items = rows[:page_size]
     ids = {ident for item in items for ident in (item.inviter_id, item.invitee_id) if ident}
     users = {
         user.id: user.username for user in db.session.scalars(select(User).where(User.id.in_(ids)))
     }
     return render_template(
-        "invitation_relations.html", items=items, names=users, page=page, now=utc_now()
+        "invitation_relations.html", items=items, names=users, page=page,
+        has_next=len(rows) > page_size, now=utc_now(),
     )
 
 
@@ -416,6 +424,8 @@ def display_invitation():
     )
     if item is None:
         abort(404)
+    if item.revoked_at or item.redeemed_at or item.expires_at <= utc_now():
+        return redirect(url_for("web.account", _anchor="invitations"))
     return invitation_result(item, raw)
 
 
@@ -539,13 +549,17 @@ def restrict(user_id):
                 abort(409, "不能封禁最后一位有效管理员")
             user.is_active, user.banned_until, user.ban_reason = False, until, reason
             revoke_user_access(user.id)
-            queue_logout(user, "account_disabled")
+            queued = queue_logout(user, "account_disabled")
+            message = "账号已封禁；全站退出通知已加入队列。" if queued else "账号已封禁。"
         elif action == "unban":
             user.is_active, user.banned_until, user.ban_reason = True, None, ""
+            message = "账号已解封。"
         elif action == "suspend_invitation":
             user.invitation_suspended, user.invitation_suspended_until = True, until
+            message = "邀请权限已暂停。"
         else:
             user.invitation_suspended, user.invitation_suspended_until = False, None
+            message = "邀请权限已恢复。"
         if action in {"ban", "suspend_invitation"}:
             db.session.execute(
                 update(Invitation)
@@ -561,7 +575,7 @@ def restrict(user_id):
             target=user,
             details={"reason": reason, "until": until.isoformat() if until else None},
         )
-    flash("限制已更新；全站退出通知将在后台重试直至成功。", "success")
+    flash(message, "success")
     return redirect(url_for("web.admin"))
 
 

@@ -11,16 +11,16 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="next" value="{{ request.values.get('next', '') }}">
     {% if invite_registration_enabled() %}
-    <label>{{ t("邀请凭证") }}<input name="invite" value="{{ request.values.get('invite', '') }}" required maxlength="128" autocomplete="off"></label>
+    <label>{{ t("邀请凭证") }}<input name="invite" value="{{ request.form.get('invite', request.args.get('invite', '')) }}" required maxlength="128" autocomplete="off"></label>
     {% endif %}
-    <label>{{ t("邮箱") }}<input type="email" name="email" required maxlength="254" autocomplete="email"></label>
+    <label>{{ t("邮箱") }}<input type="email" name="email" value="{{ request.form.get('email', '') }}" required maxlength="254" autocomplete="email"></label>
     <p class="field-help">{{ t("请使用可接收验证邮件的邮箱。验证后即可在 Wiki 发言。") }}</p>
-    <label>{{ t("用户名") }}<input name="username" minlength="2" maxlength="32" autocomplete="username" required autofocus></label>
+    <label>{{ t("用户名") }}<input name="username" value="{{ request.form.get('username', '') }}" minlength="2" maxlength="32" autocomplete="username" required autofocus></label>
     <p class="field-help">{{ t("可使用文字、数字、下划线、点和连字符；注册后不可自行修改。") }}</p>
-    <label>{{ t("显示名称") }}<input name="display_name" maxlength="80" required></label>
+    <label>{{ t("显示名称") }}<input name="display_name" value="{{ request.form.get('display_name', '') }}" maxlength="80" required></label>
     <label>{{ t("密码") }}<input type="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
     <label>{{ t("确认密码") }}<input type="password" name="confirm_password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
-    <label class="check"><input type="checkbox" name="accept_terms" value="yes" required> {{ t("我同意账号中心保存登录所需的用户名、显示名称和安全凭据。各网站另行处理自己的业务数据。") }}</label>
+    <label class="check"><input type="checkbox" name="accept_terms" value="yes"{% if request.form.get('accept_terms') == 'yes' %} checked{% endif %} required> {{ t("我同意账号中心保存登录所需的用户名、显示名称和安全凭据。各网站另行处理自己的业务数据。") }}</label>
     <div class="cf-turnstile" data-language="{{ 'en' if language == 'en' else 'zh-cn' }}" data-sitekey="{{ config.TURNSTILE_SITE_KEY }}" data-action="register"></div>
     <button class="button full" type="submit">{{ t("创建账号") }}</button>
   </form>

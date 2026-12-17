@@ -15,6 +15,7 @@
   const zoom = root.querySelector('[data-avatar-zoom]');
   const zoomWrap = root.querySelector('[data-avatar-zoom-wrap]');
   const fileName = root.querySelector('[data-avatar-file-name]');
+  const emptyFileName = fileName?.textContent;
   const saveButton = root.querySelector('[data-avatar-save]');
   const status = root.querySelector('[data-avatar-status]');
   const colorInput = root.querySelector('input[name="avatar_color"]');
@@ -74,8 +75,17 @@
   }
 
   function loadFile(file) {
-    if (!file) return;
     const version = ++loadVersion;
+    image = null;
+    stopDragging();
+    saveButton.disabled = true;
+    stage.hidden = true;
+    zoomWrap.hidden = true;
+    liveCanvas.hidden = true;
+    if (currentImage) currentImage.hidden = false;
+    if (fileName) fileName.textContent = emptyFileName;
+    setStatus('');
+    if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       input.value = '';
       setStatus(t('请选择 JPEG、PNG 或 WebP 图片。'), true);
@@ -101,23 +111,14 @@
       setStatus(t('图片已载入，可拖动和缩放调整圆框选区。'));
       render();
     };
-    candidate.onerror = () => {
+    reader.onerror = candidate.onerror = () => {
       if (version !== loadVersion) return;
-      image = null;
       input.value = '';
-      saveButton.disabled = true;
       setStatus(t('无法读取这张图片，请换一张重试。'), true);
     };
     reader.onload = () => {
       if (version !== loadVersion || typeof reader.result !== 'string') return;
       candidate.src = reader.result;
-    };
-    reader.onerror = () => {
-      if (version !== loadVersion) return;
-      image = null;
-      input.value = '';
-      saveButton.disabled = true;
-      setStatus(t('无法读取这张图片，请换一张重试。'), true);
     };
     reader.readAsDataURL(file);
   }
@@ -161,8 +162,9 @@
   }, { passive: false });
 
   form.addEventListener('submit', (event) => {
-    if (!image) return;
     event.preventDefault();
+    if (!image || saveButton.disabled) return;
+    const version = loadVersion;
     saveButton.disabled = true;
     setStatus(t('正在生成并压缩头像…'));
     const output = document.createElement('canvas');
@@ -180,6 +182,7 @@
       output.height,
     );
     output.toBlob((blob) => {
+      if (version !== loadVersion) return;
       if (!blob) {
         saveButton.disabled = false;
         setStatus(t('浏览器无法生成裁剪结果，请换一个浏览器重试。'), true);

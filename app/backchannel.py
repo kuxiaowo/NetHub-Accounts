@@ -41,29 +41,35 @@ def deliver_pending_jobs(limit: int = 10) -> dict[str, int]:
     repository = get_backchannel_repository()
     jobs = repository.pending(now, limit)
     delivered = failed = 0
+    timeout = current_app.config["BACKCHANNEL_TIMEOUT_SECONDS"]
     for job, client, user in jobs:
+        started = utc_now()
+        lease_until = started + timedelta(seconds=max(60, 3 * timeout))
+        if not repository.mark_processing(job, started, lease_until):
+            continue
+        failure = None
         if client is None or user is None or not client.backchannel_logout_uri:
-            if repository.mark_processing(job):
-                repository.mark_failed(job, "client or user no longer exists", now)
-            failed += 1
-            continue
-        if not repository.mark_processing(job):
-            continue
-        try:
-            response = requests.post(
-                client.backchannel_logout_uri,
-                data={"logout_token": _logout_token(job, user)},
-                timeout=current_app.config["BACKCHANNEL_TIMEOUT_SECONDS"],
-                headers={"User-Agent": "NetHub-Accounts/1.0"},
-            )
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            delay = min(3600, 30 * (2 ** min(job.attempts + 1, 7)))
-            repository.mark_failed(job, str(exc), utc_now() + timedelta(seconds=delay))
-            failed += 1
+            failure = "client or user no longer exists"
         else:
-            repository.mark_delivered(job, utc_now())
-            delivered += 1
+            try:
+                response = requests.post(
+                    client.backchannel_logout_uri,
+                    data={"logout_token": _logout_token(job, user)},
+                    timeout=timeout,
+                    allow_redirects=False,
+                    headers={"User-Agent": "NetHub-Accounts/1.0"},
+                )
+                if response.status_code not in (200, 204):
+                    failure = f"unexpected logout response: HTTP {response.status_code}"
+            except requests.RequestException as exc:
+                failure = str(exc)
+        if failure is None:
+            delivered += repository.mark_delivered(job, lease_until, utc_now())
+        else:
+            delay = min(3600, 30 * (2 ** min(job.attempts + 1, 7)))
+            failed += repository.mark_failed(
+                job, lease_until, failure, utc_now() + timedelta(seconds=delay)
+            )
     return {"delivered": delivered, "failed": failed}
 
 

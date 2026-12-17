@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 import uuid
 from pathlib import Path
 
@@ -242,9 +243,9 @@ def test_account_page_exposes_interactive_circle_cropper(app, client):
     assert b"data-avatar-save disabled" in page.data
     assert "固定圆框".encode() in page.data
 
-    assert b"avatar.js?v=cropper4" in page.data
-
-    script = client.get("/static/avatar.js?v=cropper4")
+    script_url = re.search(r'<script src="(/static/avatar\.js\?v=[\w-]+)"', page.text)
+    assert script_url
+    script = client.get(script_url.group(1))
     assert script.status_code == 200
     assert b"pointerdown" in script.data
     assert b"pointermove" in script.data
