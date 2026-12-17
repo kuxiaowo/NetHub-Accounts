@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v='2') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='avatar.css', v='header-avatar') }}">
   <script src="{{ url_for('static', filename='avatar-fallback.js') }}" defer></script>
+  <link rel="stylesheet" href="{{url_for('static', filename='console.css')}}">
   {% block head %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', filename='preferences.css', v='compact-header') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='refresh.css', v='scroll-distance') }}">
@@ -32,9 +33,9 @@
     </a>
     <nav aria-label="{{ t("主导航") }}">
       {% if not current_user %}
-        {% set auth_next = (request.values.get('next') or none) if request.endpoint in ('web.login', 'web.register') else none %}
+        {% set auth_next = (request.values.get('next') or none) if request.endpoint == 'web.login' else none %}
         <a href="{{ url_for('web.login', next=auth_next) }}"{% if request.endpoint == 'web.login' %} aria-current="page"{% endif %}>{{ t("登录") }}</a>
-        {% if registration_enabled %}<a href="{{ url_for('web.register', next=auth_next, invite=request.args.get('invite') if request.endpoint == 'web.register' else none) }}"{% if request.endpoint == 'web.register' %} aria-current="page"{% endif %}>{{ t("注册") }}</a>{% endif %}
+
       {% endif %}
       <div class="header-preferences">
         {% block language_switch %}<a class="preference-control language-toggle" href="{{ language_url('zh' if language == 'en' else 'en') }}" hreflang="{{ 'zh-CN' if language == 'en' else 'en' }}" aria-label="{{ t('切换到中文') if language == 'en' else 'Switch to English' }}">{{ t('中文') if language == 'en' else 'EN' }}</a>{% endblock %}
@@ -49,14 +50,14 @@
     </nav>
     {% if current_user %}
       <details class="nav-account">
-        {% set menu_label = t('管理账号') ~ ' · ' ~ current_user.display_name %}
+        {% set menu_label = t('管理账号') ~ ' · ' ~ current_user.nickname %}
         <summary class="avatar avatar-small" aria-label="{{ menu_label }}" title="{{ menu_label }}"
-                 data-avatar-fallback="{{ current_user.display_name[:1]|upper }}">
+                 data-avatar-fallback="{{ current_user.nickname[:1]|upper }}">
           <img src="{{ url_for('web.public_avatar', subject=current_user.sub) }}" alt="">
         </summary>
         <div class="account-menu-panel">
           <div class="account-menu-identity">
-            <strong>{{ current_user.display_name }}</strong>
+            <strong>{{ current_user.nickname }}</strong>
             <small>@{{ current_user.username }}{% if current_user.is_system_admin %} · {{ t("系统管理员") }}{% endif %}</small>
           </div>
           <a href="{{ url_for('web.account') }}"{% if request.endpoint == 'web.account' %} aria-current="page"{% endif %}>
@@ -75,10 +76,12 @@
       </details>
     {% endif %}
   </header>
+  {% set console = request.path.startswith('/admin') and current_user and current_user.is_system_admin %}
+  {% if console %}<div class="console">{% include "_sidebar.html" %}{% endif %}
   <main class="container" id="main-content">
     {{ show_flashes() }}
     {% block content %}{% endblock %}
-  </main>
+  </main>{% if console %}</div>{% endif %}
   <footer><span>{{ t("一个账号，连接 NetHub。") }}</span><a href="{{ url_for('governance.policy') }}"{% if request.endpoint == 'governance.policy' %} aria-current="page"{% endif %}>{{ t("账号与隐私") }}</a></footer>
   {% block scripts %}{% endblock %}
 </body>

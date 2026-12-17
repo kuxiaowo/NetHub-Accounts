@@ -9,7 +9,7 @@
   <p>{{ t("管理资料，访问你的应用。") }}</p>
   <div class="actions">
     {% if current_user %}<a class="button" href="{{ url_for('web.account') }}">{{ t("管理账号") }}</a>
-    {% else %}<a class="button" href="{{ url_for('web.login') }}">{{ t("登录") }}</a>{% if registration_enabled %}<a class="button secondary" href="{{ url_for('web.register') }}">{{ t("创建账号") }}</a>{% endif %}{% endif %}
+    {% else %}<a class="button" href="{{ url_for('web.login') }}">{{ t("登录") }}</a>{% endif %}
   </div>
 </section>
 <section aria-labelledby="apps-title">

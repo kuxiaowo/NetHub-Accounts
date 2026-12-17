@@ -6,7 +6,6 @@ import json
 import os
 import secrets
 import time
-from pathlib import Path
 
 import click
 from alembic import command
@@ -16,11 +15,9 @@ from sqlalchemy import select
 from . import create_app
 from .account_repository import account_repository
 from .admin_repository import admin_repository
-from .avatar_migration import apply_avatar_plan, build_avatar_plan
 from .backchannel import deliver_pending_jobs
 from .config import PROJECT_ROOT
 from .extensions import db
-from .migration_tool import apply_plan, build_plan, load_sources, write_plan
 from .models import AuditLog, LoginAlias, OAuth2Client, User
 from .security import hash_password, normalize_username
 
@@ -56,18 +53,15 @@ def db_upgrade() -> None:
 
 @cli.command("bootstrap-admin")
 @click.option("--username", prompt=True)
-@click.option("--display-name", prompt="Display name")
-def bootstrap_admin(username: str, display_name: str) -> None:
+def bootstrap_admin(username: str) -> None:
     password = getpass.getpass("Password: ")
     confirmation = getpass.getpass("Confirm password: ")
     if password != confirmation:
         raise click.ClickException("passwords do not match")
-    display_name = display_name.strip()
-    if not display_name or len(display_name) > 80:
-        raise click.ClickException("display name must contain 1-80 characters")
     app = create_app({"BACKCHANNEL_WORKER_ENABLED": False})
     with app.app_context():
         normalized, key = normalize_username(username)
+        nickname = normalized
         if app.config["ACCOUNTS_DATABASE_BACKEND"] == "d1":
             if account_repository().active_admin_count():
                 raise click.ClickException("an active system administrator already exists")
@@ -75,7 +69,7 @@ def bootstrap_admin(username: str, display_name: str) -> None:
                 {
                     "username": normalized,
                     "username_key": key,
-                    "display_name": display_name,
+                    "nickname": nickname,
                     "password_hash": hash_password(password),
                     "is_system_admin": True,
                 },
@@ -95,7 +89,7 @@ def bootstrap_admin(username: str, display_name: str) -> None:
         user = User(
             username=normalized,
             username_key=key,
-            display_name=display_name,
+            nickname=nickname,
             password_hash=hash_password(password),
             is_system_admin=True,
             is_active=True,
@@ -169,84 +163,10 @@ def register_client(
         client.client_secret_expires_at = 0
         client.launch_uri = launch_uri
         client.backchannel_logout_uri = backchannel_logout_uri
-        client.is_active = True
         client.set_client_metadata(metadata)
         db.session.commit()
     click.echo("Client secret (shown once):")
     click.echo(secret)
-
-
-@cli.command("migration-dry-run")
-@click.option("--todo-db", type=click.Path(path_type=Path, exists=True))
-@click.option("--techx-db", type=click.Path(path_type=Path, exists=True))
-@click.option("--output", type=click.Path(path_type=Path), required=True)
-def migration_dry_run(todo_db: Path | None, techx_db: Path | None, output: Path) -> None:
-    items = load_sources(todo_db, techx_db)
-    plan = build_plan(items)
-    write_plan(plan, output)
-    click.echo(json.dumps(plan["summary"], ensure_ascii=False))
-    click.echo(f"plan written: {output}")
-
-
-@cli.command("migration-apply")
-@click.option("--todo-db", type=click.Path(path_type=Path, exists=True))
-@click.option("--techx-db", type=click.Path(path_type=Path, exists=True))
-@click.option("--plan", "plan_path", type=click.Path(path_type=Path, exists=True), required=True)
-@click.option("--mapping-output", type=click.Path(path_type=Path), required=True)
-def migration_apply_command(
-    todo_db: Path | None,
-    techx_db: Path | None,
-    plan_path: Path,
-    mapping_output: Path,
-) -> None:
-    _require_sqlite_command("migration-apply")
-    items = load_sources(todo_db, techx_db)
-    app = create_app({"BACKCHANNEL_WORKER_ENABLED": False})
-    with app.app_context():
-        result = apply_plan(plan_path, items, mapping_output)
-    click.echo(f"applied {len(result['mappings'])} source mappings")
-
-
-@cli.command("avatar-migration-dry-run")
-@click.option(
-    "--mapping",
-    "mapping_path",
-    type=click.Path(path_type=Path, exists=True),
-    required=True,
-)
-@click.option("--todo-db", type=click.Path(path_type=Path, exists=True))
-@click.option("--todo-avatar-dir", type=click.Path(path_type=Path, exists=True, file_okay=False))
-@click.option("--wiki-manifest", type=click.Path(path_type=Path, exists=True))
-@click.option("--output", type=click.Path(path_type=Path), required=True)
-def avatar_migration_dry_run(
-    mapping_path: Path,
-    todo_db: Path | None,
-    todo_avatar_dir: Path | None,
-    wiki_manifest: Path | None,
-    output: Path,
-) -> None:
-    _require_sqlite_command("avatar-migration-dry-run")
-    app = create_app({"BACKCHANNEL_WORKER_ENABLED": False})
-    with app.app_context():
-        plan = build_avatar_plan(
-            mapping_path=mapping_path,
-            todo_db=todo_db,
-            todo_avatar_dir=todo_avatar_dir,
-            wiki_manifest=wiki_manifest,
-        )
-    write_plan(plan, output)
-    click.echo(json.dumps(plan["summary"], ensure_ascii=False))
-    click.echo(f"avatar plan written: {output}")
-
-
-@cli.command("avatar-migration-apply")
-@click.option("--plan", "plan_path", type=click.Path(path_type=Path, exists=True), required=True)
-def avatar_migration_apply(plan_path: Path) -> None:
-    _require_sqlite_command("avatar-migration-apply")
-    app = create_app({"BACKCHANNEL_WORKER_ENABLED": False})
-    with app.app_context():
-        result = apply_avatar_plan(plan_path)
-    click.echo(json.dumps(result, ensure_ascii=False))
 
 
 @cli.command("retry-backchannel")
@@ -272,7 +192,7 @@ def set_admin(user_id, enabled, reason):
 
         with write_lock():
             user = db.session.get(User, user_id, populate_existing=True)
-            if not user or not user.is_active or user.merged_into_user_id:
+            if not user or not user.is_active:
                 raise click.ClickException("member must exist and be active")
             if not enabled and user.is_system_admin:
                 active = db.session.scalars(

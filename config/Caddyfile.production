@@ -13,6 +13,7 @@ nethub.wiki {
             header_up X-Nethub-Site-Host {host}
             header_down -X-Nethub-Client-Info
             header_down -X-Nethub-Browser-Id
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
@@ -36,6 +37,8 @@ nethub.wiki {
         }
     }
     request_header -X-Nethub-User-Sub
+    request_header -X-Nethub-Operation
+    log_append operation {rp.header.X-Nethub-Operation}
     log_append user_sub {rp.header.X-Nethub-User-Sub}
     log_append browser_id {http.request.cookie.nethub_browser}
     log_append assigned_browser_id {rp.header.X-Nethub-Browser-Id}
@@ -48,6 +51,7 @@ nethub.wiki {
     handle /media/* {
         reverse_proxy 127.0.0.1:3100 {
             header_up -X-Nethub-User-Sub
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
@@ -55,13 +59,15 @@ nethub.wiki {
     handle @wikiapi {
         reverse_proxy 127.0.0.1:3100 {
             header_up -X-Nethub-User-Sub
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
     handle {
         reverse_proxy 127.0.0.1:3200 {
         header_up -X-Nethub-User-Sub
-        header_down -X-Nethub-User-Sub
+        header_down -X-Nethub-Operation
+            header_down -X-Nethub-User-Sub
     }
     }
 }
@@ -86,6 +92,8 @@ www.nethub.wiki, test.nethub.wiki {
         }
     }
     request_header -X-Nethub-User-Sub
+    request_header -X-Nethub-Operation
+    log_append operation {rp.header.X-Nethub-Operation}
     log_append user_sub {rp.header.X-Nethub-User-Sub}
     log_append browser_id {http.request.cookie.nethub_browser}
     log_append assigned_browser_id {rp.header.X-Nethub-Browser-Id}
@@ -98,6 +106,7 @@ www.nethub.wiki, test.nethub.wiki {
     handle /media/* {
         reverse_proxy 127.0.0.1:3100 {
             header_up -X-Nethub-User-Sub
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
@@ -113,6 +122,7 @@ auth.nethub.wiki {
             header_up X-Nethub-Site-Host {host}
             header_down -X-Nethub-Client-Info
             header_down -X-Nethub-Browser-Id
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
@@ -136,6 +146,8 @@ auth.nethub.wiki {
         }
     }
     request_header -X-Nethub-User-Sub
+    request_header -X-Nethub-Operation
+    log_append operation {rp.header.X-Nethub-Operation}
     log_append user_sub {rp.header.X-Nethub-User-Sub}
     log_append browser_id {http.request.cookie.nethub_browser}
     log_append assigned_browser_id {rp.header.X-Nethub-Browser-Id}
@@ -148,12 +160,14 @@ auth.nethub.wiki {
     handle /media/* {
         reverse_proxy 127.0.0.1:3100 {
             header_up -X-Nethub-User-Sub
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
     reverse_proxy 127.0.0.1:3400 {
         header_up -X-Nethub-User-Sub
-        header_down -X-Nethub-User-Sub
+        header_down -X-Nethub-Operation
+            header_down -X-Nethub-User-Sub
     }
 }
 todolist.nethub.wiki {
@@ -166,6 +180,7 @@ todolist.nethub.wiki {
             header_up X-Nethub-Site-Host {host}
             header_down -X-Nethub-Client-Info
             header_down -X-Nethub-Browser-Id
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
@@ -189,6 +204,8 @@ todolist.nethub.wiki {
         }
     }
     request_header -X-Nethub-User-Sub
+    request_header -X-Nethub-Operation
+    log_append operation {rp.header.X-Nethub-Operation}
     log_append user_sub {rp.header.X-Nethub-User-Sub}
     log_append browser_id {http.request.cookie.nethub_browser}
     log_append assigned_browser_id {rp.header.X-Nethub-Browser-Id}
@@ -201,12 +218,14 @@ todolist.nethub.wiki {
     handle /media/* {
         reverse_proxy 127.0.0.1:3100 {
             header_up -X-Nethub-User-Sub
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
     reverse_proxy 127.0.0.1:8092 {
         header_up -X-Nethub-User-Sub
-        header_down -X-Nethub-User-Sub
+        header_down -X-Nethub-Operation
+            header_down -X-Nethub-User-Sub
     }
 }
 sdgj.tech {
@@ -219,6 +238,7 @@ sdgj.tech {
             header_up X-Nethub-Site-Host {host}
             header_down -X-Nethub-Client-Info
             header_down -X-Nethub-Browser-Id
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
@@ -242,6 +262,8 @@ sdgj.tech {
         }
     }
     request_header -X-Nethub-User-Sub
+    request_header -X-Nethub-Operation
+    log_append operation {rp.header.X-Nethub-Operation}
     log_append user_sub {rp.header.X-Nethub-User-Sub}
     log_append browser_id {http.request.cookie.nethub_browser}
     log_append assigned_browser_id {rp.header.X-Nethub-Browser-Id}
@@ -253,7 +275,8 @@ sdgj.tech {
     encode zstd gzip
     reverse_proxy 127.0.0.1:5000 {
         header_up -X-Nethub-User-Sub
-        header_down -X-Nethub-User-Sub
+        header_down -X-Nethub-Operation
+            header_down -X-Nethub-User-Sub
     }
 }
 www.sdgj.tech {
@@ -277,6 +300,8 @@ www.sdgj.tech {
         }
     }
     request_header -X-Nethub-User-Sub
+    request_header -X-Nethub-Operation
+    log_append operation {rp.header.X-Nethub-Operation}
     log_append user_sub {rp.header.X-Nethub-User-Sub}
     log_append browser_id {http.request.cookie.nethub_browser}
     log_append assigned_browser_id {rp.header.X-Nethub-Browser-Id}
@@ -303,6 +328,7 @@ codex.nethub.wiki {
             header_up X-Nethub-Site-Host {host}
             header_down -X-Nethub-Client-Info
             header_down -X-Nethub-Browser-Id
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
@@ -326,6 +352,8 @@ codex.nethub.wiki {
         }
     }
     request_header -X-Nethub-User-Sub
+    request_header -X-Nethub-Operation
+    log_append operation {rp.header.X-Nethub-Operation}
     log_append user_sub {rp.header.X-Nethub-User-Sub}
     log_append browser_id {http.request.cookie.nethub_browser}
     log_append assigned_browser_id {rp.header.X-Nethub-Browser-Id}
@@ -338,12 +366,14 @@ codex.nethub.wiki {
     handle /media/* {
         reverse_proxy 127.0.0.1:3100 {
             header_up -X-Nethub-User-Sub
+            header_down -X-Nethub-Operation
             header_down -X-Nethub-User-Sub
         }
     }
     reverse_proxy 127.0.0.1:3300 {
         header_up -X-Nethub-User-Sub
-        header_down -X-Nethub-User-Sub
+        header_down -X-Nethub-Operation
+            header_down -X-Nethub-User-Sub
     }
 }
 

@@ -2,43 +2,23 @@
 {% block title %}{{ t("管理 · NetHub Accounts") }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='user-search') }}">{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">ADMIN</p><h1>{{ t("账号管理") }}</h1></div><div class="actions"><a class="button secondary" href="{{ url_for('traffic.page') }}">{{ t("访问分析") }}</a><a class="button secondary" href="{{ url_for('web.admin_audit') }}">{{ t("审计日志") }}</a><a class="button secondary" href="{{ url_for('web.admin_backchannel') }}">{{ t("退出通知") }}{% if failed_jobs %} · {{ failed_jobs }} {{ t("失败") }}{% endif %}</a></div></div>
-<section class="panel" id="community-features">
-  <h2>{{ t("社区功能") }}</h2>
-  {% for key, title, description in [
-    ('invitations', '邀请注册', '开启后，新用户须凭邀请注册；关闭后开放自由注册。'),
-    ('comments', 'Wiki 评论', '允许用户查看和发布评论、回复及点赞。'),
-    ('messages', 'Wiki 私信', '允许用户查看会话和收发私信。')
-  ] %}
-    <form class="feature-row" method="post" action="{{ url_for('web.admin_community_feature', name=key) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="enabled" value="{{ 0 if features[key] else 1 }}">
-      <div><strong id="feature-{{ key }}">{{ t(title) }}</strong>
-        <p class="field-help">{{ t('注册暂未开放。' if key == 'invitations' and not registration_enabled else description) }}</p></div>
-      <button class="button secondary" role="switch" aria-checked="{{ 'true' if features[key] else 'false' }}"
-              aria-labelledby="feature-{{ key }}"{% if key == 'invitations' and not registration_enabled %} disabled{% endif %}>
-        {{ t('已开启' if features[key] else '已关闭') }}
-      </button>
-    </form>
-  {% endfor %}
-  <a href="{{ url_for('governance.invitation_relations') }}">{{ t("查看邀请关系") }}</a>
-</section>
+{% if view == 'users' %}
 <section class="panel" id="users">
   <h2>{{ t("用户") }} <span class="muted">{{ t('找到 {count} 个用户', count=total_users) if query else t('共 {count} 个用户', count=total_users) }}</span></h2>
   {{ show_flashes('users') }}
   <form role="search" class="admin-user-search" action="{{ url_for('web.admin', _anchor='users') }}" method="get">
-    <input type="search" name="q" aria-label="{{ t('搜索用户') }}" placeholder="{{ t('用户名、显示名称、邮箱或 ID') }}" value="{{ query }}">
+    <input type="search" name="q" aria-label="{{ t('搜索用户') }}" placeholder="{{ t('用户名、昵称、邮箱或 ID') }}" value="{{ query }}">
     {% if per_page != 50 %}<input type="hidden" name="per_page" value="{{ per_page }}">{% endif %}
     <button class="button" type="submit">{{ t('搜索') }}</button>
     {% if query %}<a href="{{ url_for('web.admin', per_page=per_page, _anchor='users') }}">{{ t('清除搜索') }}</a>{% endif %}
   </form>
-  <div class="table-wrap"><table class="admin-users-table"><thead><tr><th>ID</th><th>{{ t("用户名") }}</th><th>{{ t("显示名称") }}</th><th>{{ t("已使用网站") }}</th><th>{{ t("状态") }}</th><th>{{ t("操作") }}</th></tr></thead><tbody>
+  <div class="table-wrap"><table class="admin-users-table"><thead><tr><th>ID</th><th>{{ t("用户名") }}</th><th>{{ t("昵称") }}</th><th>{{ t("已使用网站") }}</th><th>{{ t("状态") }}</th><th>{{ t("操作") }}</th></tr></thead><tbody>
   {% for user in users %}<tr>
-    <td>{{ user.id }}</td><td>{{ user.username }}{% if user.is_system_admin %} <span class="badge">{{ t("系统管理员") }}</span>{% endif %}</td><td>{{ user.display_name }}</td><td class="user-sites">{{ membership_map.get(user.id, [])|join("、") or "-" }}</td><td class="user-status">{{ t("启用") if user.is_active else t("停用") }}{% if user.merged_into_user_id %} {{ t("/ 已合并") }}{% endif %}</td>
+    <td>{{ user.id }}</td><td>{{ user.username }}{% if user.is_system_admin %} <span class="badge">{{ t("系统管理员") }}</span>{% endif %}</td><td>{{ user.nickname }}</td><td class="user-sites">{{ membership_map.get(user.id, [])|join("、") or "-" }}</td><td class="user-status">{{ t("启用") if user.is_active else t("停用") }}</td>
     <td><a class="button tiny secondary" href="{{ url_for('web.admin_edit_user', user_id=user.id, q=query, page=page, per_page=per_page) }}" aria-label="{{ t('编辑用户 {username}', username=user.username) }}">{{ t("编辑") }}</a>
-    <button class="button tiny secondary" type="button" data-restriction-url="{{ url_for('governance.restrict', user_id=user.id) }}" data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-display-name="{{ user.display_name }}" aria-haspopup="dialog" aria-controls="restriction-dialog">{{ t("账号限制") }}</button>
-    <p class="field-help">{{ t("邮箱：") }}{{ t('已验证') if user.email_verified_at else t('未验证') }}{{ t("；邀请：") }}{{ t('已暂停') if user.invitation_suspended else t('正常') }}</p>
-    {% if not user.is_active and not user.merged_into_user_id %}<form method="post" action="{{ url_for('web.admin_delete_user', user_id=user.id) }}" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button tiny danger" type="submit" data-confirm="{{ t("永久删除该停用账号？此操作不可恢复。") }}">{{ t("永久删除") }}</button></form>{% endif %}</td>
+    <button class="button tiny secondary" type="button" data-restriction-url="{{ url_for('governance.restrict', user_id=user.id) }}" data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-display-name="{{ user.nickname }}" aria-haspopup="dialog" aria-controls="restriction-dialog">{{ t("账号限制") }}</button>
+    <p class="field-help">{{ t("邮箱：") }}{{ t('已验证') if user.email_verified_at else t('未验证') }}</p>
+    {% if not user.is_active %}<form method="post" action="{{ url_for('web.admin_delete_user', user_id=user.id) }}" class="inline-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button tiny danger" type="submit" data-confirm="{{ t("永久删除该停用账号？此操作不可恢复。") }}">{{ t("永久删除") }}</button></form>{% endif %}</td>
   </tr>{% else %}<tr><td colspan="6" class="muted">{{ t('没有找到匹配的用户。') if query else t('暂无用户。') }}</td></tr>{% endfor %}
   </tbody></table></div>
   {% if total_pages > 1 %}<nav class="actions" aria-label="{{ t("用户列表分页") }}">
@@ -54,7 +34,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="restriction-options">
       <label class="restriction-field" for="restriction-action">{{ t("操作") }}
-        <select id="restriction-action" name="action" autofocus><option value="suspend_invitation">{{ t("暂停邀请") }}</option><option value="restore_invitation">{{ t("恢复邀请") }}</option><option value="ban">{{ t("全站封禁") }}</option><option value="unban">{{ t("解除全站封禁") }}</option></select>
+        <select id="restriction-action" name="action" autofocus><option value="ban">{{ t("全站封禁") }}</option><option value="unban">{{ t("解除全站封禁") }}</option></select>
       </label>
       <label id="restriction-duration" class="restriction-field" for="restriction-days">{{ t("限制期限") }}
         <select id="restriction-days" name="days"><option value="0">{{ t("永久") }}</option><option value="1">{{ t("1 天") }}</option><option value="7">{{ t("7 天") }}</option><option value="30">{{ t("30 天") }}</option></select>
@@ -62,16 +42,46 @@
     </div>
     <p id="restriction-effect" class="restriction-effect" role="status"></p>
     <label class="restriction-field" for="restriction-reason">{{ t("处理原因（必填）") }}
-      <textarea id="restriction-reason" name="reason" rows="4" required minlength="1" maxlength="500" aria-describedby="restriction-reason-help" placeholder="{{ t("例如：多次邀请广告账号，暂停邀请权限") }}"></textarea>
+      <textarea id="restriction-reason" name="reason" rows="4" required minlength="1" maxlength="500" aria-describedby="restriction-reason-help" placeholder="{{ t("请填写原因") }}"></textarea>
     </label>
     <p id="restriction-reason-help" class="field-help restriction-reason-help">{{ t("填写 1–500 字，说明本次限制或恢复的依据。原因会保存到审计记录。") }}</p>
-    <div class="restriction-dialog-actions"><button class="button secondary" type="button" data-close-restriction>{{ t("取消") }}</button><button id="restriction-submit" class="button" type="submit">{{ t("暂停邀请") }}</button></div>
+    <div class="restriction-dialog-actions"><button class="button secondary" type="button" data-close-restriction>{{ t("取消") }}</button><button id="restriction-submit" class="button" type="submit">{{ t("全站封禁") }}</button></div>
   </form>
 </dialog>
-<section class="panel">
-  <h2>{{ t("合并重复账号") }}</h2><p class="muted">{{ t("来源账号的登录名、旧凭据和网站关系会转移到目标账号，来源账号随后停用。") }}</p>
-  <form method="post" action="{{ url_for('web.admin_merge_users') }}" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>{{ t("来源用户 ID") }}<input type="number" name="source_user_id" min="1" required></label><label>{{ t("目标用户 ID") }}<input type="number" name="target_user_id" min="1" required></label><button class="button danger" type="submit">{{ t("确认合并") }}</button></form>
-</section>
-<section class="panel"><h2>{{ t("OIDC 客户端") }}</h2><table><thead><tr><th>Client ID</th><th>{{ t("名称") }}</th><th>{{ t("状态") }}</th></tr></thead><tbody>{% for client in clients %}<tr><td class="mono">{{ client.client_id }}</td><td>{{ client.client_name }}</td><td>{{ t("启用") if client.is_active else t("停用") }}</td></tr>{% else %}<tr><td colspan="3">{{ t("尚未注册客户端。") }}</td></tr>{% endfor %}</tbody></table></section>
+{% elif view == 'new' %}
+<section class="panel"><h1>{{ t('创建账号') }}</h1>
+<p class="muted">{{ t('用户名也是默认昵称，首次登录须修改临时密码。') }}</p>
+<form method="post" action="{{ url_for('web.provision_account') }}" class="provision">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label>{{ t("用户名") }}<input name="username" autocomplete="off" minlength="2" maxlength="32" required></label>
+<label>{{ t("临时密码") }}<input type="password" name="temporary_password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+<button class="button">{{ t("创建账号") }}</button>
+</form></section>
+{% elif view == 'applications' %}
+<section class="panel"><h1>{{ t('应用管理') }}</h1>
+<p class="muted">{{ t('隐藏首页入口不影响登录。停用登录后，应用也会从首页隐藏。') }}</p>
+{% for app in clients %}
+<div class="client-line"><div><strong>{{ app.client_name or app.client_id }}</strong><div class="mono muted">{{ app.client_id }}</div></div>
+{% for field,label in [('show_on_homepage','首页展示'), ('is_active','允许登录')] %}
+{% set on = app[field] %}
+<form method="post" action="{{ url_for('web.application_setting',item_id=app.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="field" value="{{ field }}"><input type="hidden" name="enabled" value="{{ 0 if on else 1 }}">
+<button type="submit" class="switch" role="switch" aria-checked="{{'true' if on else 'false'}}">{{ t(label) }}<span></span></button></form>
+{% endfor %}</div>
+{% else %}<p class="empty">{{ t("尚未注册客户端。") }}</p>{% endfor %}</section>
+{% else %}
+<section class="panel"><div class="page-heading"><h1>{{ t("昵称审核") }}</h1>
+<a href="{{ url_for('web.admin',view='history' if view=='reviews' else 'reviews') }}">{{ t("最近 100 条审核记录" if view=="reviews" else "返回待审核") }}</a></div>
+{% for item,user in reviews %}
+<article class="review-line"><div><small class="mono muted">#{{ item.id }} · {{ item.created_at|beijing_time }}</small>
+<p>@{{ user.username }} {% if view=='reviews' %}· {{ user.nickname }} → {% endif %}<strong>{{ item.nickname }}</strong></p></div>
+{% if view=='reviews' %}
+<form method="post" class="form-grid" action="{{ url_for('web.review_nickname', item_id=item.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>{{ t('驳回原因（可选）') }}<input name="reason" maxlength="300"></label>
+<button class="button secondary" name="decision" value="rejected">{{ t("驳回") }}</button><button class="button" name="decision" value="approved">{{ t("通过") }}</button></form>
+{% else %}<div>{{ t({'approved':'已通过','rejected':'未通过','cancelled':'已取消'}[item.status]) }} · {{ item.decided_at|beijing_time }}<br>{{ item.reason }}</div>{% endif %}</article>
+{% else %}<div class="empty">{{ t('暂无申请') }}</div>{% endfor %}</section>
+{% endif %}
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='admin.js', v='restriction-dialog-2') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='admin.js', v='school-1') }}" defer></script>{% endblock %}

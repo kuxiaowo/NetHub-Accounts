@@ -18,7 +18,6 @@ from .d1_gateway import D1GatewayClient, Statement
 from .extensions import db
 from .models import (
     AuditLog,
-    LegacyCredential,
     OAuth2Token,
     RateLimitEvent,
     User,
@@ -63,17 +62,6 @@ class SecurityRepository(Protocol):
     def cleanup_expired(self, now: datetime) -> None: ...
 
 
-class LegacyCredentialRepository(Protocol):
-    def upgrade_password(
-        self,
-        user_id: int,
-        password_hash: str,
-        must_change_password: bool,
-        actor_user_id: int | None = None,
-        ip_address: str = "",
-    ) -> None: ...
-
-
 class SqlAlchemySecurityRepository:
     def create_web_session(self, values):
         item = WebSession(**values)
@@ -91,18 +79,6 @@ class SqlAlchemySecurityRepository:
             )
         ):
             item.access_token_revoked_at = when
-
-    def upgrade_password(
-        self, user_id, password_hash, must_change_password, actor_user_id=None, ip_address=""
-    ):
-        user = db.session.get(User, user_id)
-        if user is not None:
-            user.password_hash = password_hash
-            user.must_change_password = must_change_password
-        for item in db.session.scalars(
-            select(LegacyCredential).where(LegacyCredential.user_id == user_id)
-        ):
-            db.session.delete(item)
 
     def rate_count(self, action, subject, cutoff, failures_only=False):
         q = select(func.count(RateLimitEvent.id)).where(
@@ -204,7 +180,7 @@ class D1SecurityRepository:
     def load_web_session(self, token_hash, now):
         row = (
             self.client.execute(
-                "SELECT ws.*, u.sub, u.username, u.username_key, u.display_name, u.avatar_file, u.avatar_updated_at, u.avatar_color, u.password_hash, u.is_active, u.is_system_admin, u.must_change_password, u.terms_accepted_at, u.merged_into_user_id, u.created_at AS user_created_at, u.updated_at AS user_updated_at FROM web_sessions ws JOIN users u ON u.id = ws.user_id WHERE ws.token_hash = ? AND ws.revoked_at IS NULL AND ws.idle_expires_at > ? AND ws.absolute_expires_at > ? AND u.is_active = 1 AND u.merged_into_user_id IS NULL LIMIT 1",
+                "SELECT ws.*, u.sub, u.username, u.username_key, u.nickname, u.password_hash, u.is_active, u.is_system_admin, u.must_change_password, u.terms_accepted_at, u.created_at AS user_created_at, u.updated_at AS user_updated_at FROM web_sessions ws JOIN users u ON u.id = ws.user_id WHERE ws.token_hash = ? AND ws.revoked_at IS NULL AND ws.idle_expires_at > ? AND ws.absolute_expires_at > ? AND u.is_active = 1 LIMIT 1",
                 [token_hash, now.isoformat(sep=" "), now.isoformat(sep=" ")],
             ).get("rows")
             or []
@@ -251,16 +227,12 @@ class D1SecurityRepository:
                         "sub",
                         "username",
                         "username_key",
-                        "display_name",
-                        "avatar_file",
-                        "avatar_updated_at",
-                        "avatar_color",
+                        "nickname",
                         "password_hash",
                         "is_active",
                         "is_system_admin",
                         "must_change_password",
                         "terms_accepted_at",
-                        "merged_into_user_id",
                     )
                 },
                 "created_at": data.get("user_created_at"),
@@ -271,7 +243,7 @@ class D1SecurityRepository:
 
     def refresh_web_session(self, sid, last_seen, idle_expires):
         self.client.execute(
-            "UPDATE web_sessions SET last_seen_at = ?, idle_expires_at = ? WHERE sid = ? AND revoked_at IS NULL AND absolute_expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE users.id = web_sessions.user_id AND users.is_active = 1 AND users.merged_into_user_id IS NULL)",
+            "UPDATE web_sessions SET last_seen_at = ?, idle_expires_at = ? WHERE sid = ? AND revoked_at IS NULL AND absolute_expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE users.id = web_sessions.user_id AND users.is_active = 1)",
             [
                 last_seen.isoformat(sep=" "),
                 idle_expires.isoformat(sep=" "),
@@ -353,36 +325,5 @@ class D1SecurityRepository:
                     "DELETE FROM oauth2_authorization_codes WHERE issued_at<?", [now_epoch - 300]
                 ),
                 Statement("DELETE FROM oauth2_tokens WHERE issued_at<?", [now_epoch - 86400]),
-            ]
-        )
-
-    def upgrade_password(
-        self, user_id, password_hash, must_change_password, actor_user_id=None, ip_address=""
-    ):
-        """Atomically promote a legacy credential to the central password.
-
-        D1 commits each statement by default, so the three writes are submitted
-        as one batch.  The conditional update also makes retries harmless.
-        """
-        now = utc_now().isoformat(sep=" ")
-        self.client.batch(
-            [
-                # Update first so a missing user cannot produce a misleading audit.
-                Statement(
-                    "UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE id = ?",
-                    [password_hash, int(must_change_password), now, user_id],
-                ),
-                Statement("DELETE FROM legacy_credentials WHERE user_id = ?", [user_id]),
-                Statement(
-                    "INSERT INTO audit_logs (actor_user_id, target_user_id, action, ip_address, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    [
-                        actor_user_id,
-                        user_id,
-                        "auth.legacy_password_upgraded",
-                        ip_address,
-                        "{}",
-                        now,
-                    ],
-                ),
             ]
         )

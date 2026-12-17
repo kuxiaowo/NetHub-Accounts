@@ -42,3 +42,9 @@ Canvas 与离线音频只处理固定合成样本，字体只测量通用字体�
 发布顺序：先 Accounts、Caddy 路由与日志字段，再四个客户端站点。验证 Caddy 配置，
 检查正文与 Cookie 不泄漏，确认快照能进入索引。回滚顺序为客户端、Caddy、Accounts；
 新增索引列可保留，不需要破坏性回退数据库。
+
+## 分类与核验
+
+五站需同时更新应用、config/Caddyfile.production 和 Accounts 的采集任务。先校验 Caddy 配置，再重载。旧索引首次连接会补齐 operation 和 category 列，已有事件保留默认访问分类。应用响应的 X-Nethub-Operation 只传操作标识，代理移除外部同名请求头及下发给浏览器的内部响应头。索引不存查询串、密码、心情日记或任务正文。
+
+管理后台按请求路径、方法与操作标识分为访问、登录与安全、用户操作、管理员操作和设备信息。请求状态表示 HTTP 结果，账号审核等实际事务结果在账号审计详情查看。可通过 /admin/analytics?site=wiki 预选站点。只有 Accounts 系统管理员可查看。

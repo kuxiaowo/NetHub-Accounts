@@ -1,5 +1,5 @@
-document.querySelectorAll(".delete-user-form").forEach((form) => {
-  form.addEventListener("submit", (event) => {
+document.querySelectorAll("form[data-confirm], button[data-confirm]").forEach((form) => {
+  form.addEventListener(form.tagName === "BUTTON" ? "click" : "submit", (event) => {
     if (!window.confirm(form.dataset.confirm)) {
       event.preventDefault();
     }
@@ -18,27 +18,15 @@ document.querySelectorAll(".delete-user-form").forEach((form) => {
   const effect = document.getElementById("restriction-effect");
   const submit = document.getElementById("restriction-submit");
   const actions = {
-    suspend_invitation: {
-      label: t("暂停邀请"),
-      effect: t("暂停期间不能生成邀请；该账号尚未使用的邀请将被撤销，恢复权限后也不会重新生效。"),
-      example: t("例如：多次邀请广告账号，暂停邀请权限"),
-      limited: true,
-    },
-    restore_invitation: {
-      label: t("恢复邀请"),
-      effect: t("解除邀请权限暂停；生成邀请仍须满足邮箱验证、72 小时等待及每日额度要求。"),
-      example: t("例如：申诉核实通过，恢复邀请权限"),
-      limited: false,
-    },
     ban: {
       label: t("全站封禁"),
-      effect: t("撤销该账号的登录会话与令牌，通知各站退出，并撤销尚未使用的邀请。"),
+      effect: t("撤销该账号的登录会话与令牌，通知各站退出。"),
       example: t("例如：多次骚扰其他成员，经核实后封禁"),
       limited: true,
     },
     unban: {
       label: t("解除全站封禁"),
-      effect: t("恢复账号使用资格；用户需要重新登录，已撤销的邀请不会恢复。"),
+      effect: t("恢复账号使用资格；用户需要重新登录。"),
       example: t("例如：申诉核实通过，解除全站封禁"),
       limited: false,
     },
@@ -75,7 +63,7 @@ document.querySelectorAll(".delete-user-form").forEach((form) => {
     button.addEventListener("click", () => dialog.close());
   });
   dialog.addEventListener("close", () => document.body.classList.remove("restriction-dialog-open"));
-  form.addEventListener("submit", (event) => {
+  form.addEventListener(form.tagName === "BUTTON" ? "click" : "submit", (event) => {
     reason.value = reason.value.trim();
     if (!reason.value) {
       event.preventDefault();

@@ -12,6 +12,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS requests (
   ip TEXT NOT NULL, edge_ip TEXT NOT NULL, user_sub TEXT NOT NULL,
   user_agent TEXT NOT NULL, referer TEXT NOT NULL, country TEXT NOT NULL,
   ray_id TEXT NOT NULL, is_noise INTEGER NOT NULL,
+  operation TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'access',
   browser_id TEXT NOT NULL DEFAULT '', accept_language TEXT NOT NULL DEFAULT '',
   client_hints TEXT NOT NULL DEFAULT '{}', client_info TEXT NOT NULL DEFAULT '{}'
 );
@@ -82,6 +84,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
     connection.execute("BEGIN IMMEDIATE")
     columns = {row[1] for row in connection.execute("PRAGMA table_info(requests)")}
     for name, default in (
+        ("operation", "''"),
+        ("category", "'access'"),
         ("browser_id", "''"),
         ("accept_language", "''"),
         ("client_hints", "'{}'"),
@@ -181,7 +185,25 @@ def parse_line(raw: bytes, trusted: tuple) -> dict | None:
             cloudflare_edge = any(edge_address in network for network in trusted)
         except ValueError:
             pass
+        method = str(request.get("method", "")).upper()
+        operation = str(item.get("operation") or "")
+        if not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,120}", operation):
+            operation = ""
+        if path.startswith("/__nethub/"):
+            category = "device"
+        elif path.startswith(("/admin/", "/api/admin/")) or path in ("/admin", "/api/admin"):
+            category = "admin"
+        elif path.startswith(
+            ("/auth/", "/api/auth/", "/oauth/", "/email/", "/login", "/logout", "/api/client/")
+        ) or operation.startswith(("auth.", "account.password", "email.")):
+            category = "security"
+        elif method in {"POST", "PATCH", "PUT", "DELETE"}:
+            category = "member"
+        else:
+            category = "access"
         return {
+            "operation": operation,
+            "category": category,
             "event_id": hashlib.sha256(raw.rstrip(b"\r\n")).hexdigest(),
             "occurred_at": when.isoformat(timespec="microseconds"),
             "site": site,
@@ -358,8 +380,17 @@ def filters(query) -> tuple[str, list, dict]:
     if site != "all":
         conditions.append("site=?")
         params.append(site)
-    if query.get("all") != "1":
+    category = query.get("category", "overview")
+    if category not in {"overview", "access", "security", "admin", "member", "device"}:
+        raise ValueError("invalid category")
+    if category != "overview":
+        conditions.append("category=?")
+        params.append(category)
+    if query.get("all") != "1" and category in {"overview", "access"}:
         conditions.append("is_noise=0")
+    if query.get("operation"):
+        conditions.append("instr(lower(operation),lower(?))>0")
+        params.append(query["operation"][:120])
     for key, column in (
         ("userSub", "user_sub"),
         ("ip", "ip"),
@@ -383,6 +414,8 @@ def rows(connection: sqlite3.Connection, sql: str, params=()) -> list[dict]:
 
 def _daily_filter(query) -> tuple[str, list] | None:
     _, _, meta = filters(query)
+    if query.get("category", "overview") != "overview" or query.get("operation"):
+        return None
     # The browser's 30-day preset is a few seconds older by the time it arrives.
     if meta["from"] >= datetime.now(UTC) - timedelta(days=30, minutes=5):
         return None

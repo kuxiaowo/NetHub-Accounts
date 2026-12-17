@@ -2,16 +2,6 @@
 {% block title %}{{ t("个人资料 · NetHub Accounts") }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='account.css') }}">
-<script src="{{ url_for('static', filename='avatar.js', v='selection-v5') }}" defer></script>
-{% endblock %}
-{% block language_switch %}
-  {% if issued_invitation %}
-    <form method="post" action="{{ url_for('governance.display_invitation', lang='zh' if language == 'en' else 'en', _anchor='invitations') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="invite" value="{{ issued_invitation.token }}">
-      <button class="preference-control language-toggle" type="submit" aria-label="{{ '切换到中文' if language == 'en' else 'Switch to English' }}">{{ '中文' if language == 'en' else 'EN' }}</button>
-    </form>
-  {% else %}{{ super() }}{% endif %}
 {% endblock %}
 {% block content %}
 <div class="account-page">
@@ -24,9 +14,6 @@
         <a href="#profile">{{ t("个人资料") }}</a>
         {% if governance_details %}
           <a href="#email">{{ t("邮箱验证") }}</a>
-          {% if governance_details.show_invitations %}
-            <a href="#invitations">{{ t("邀请朋友") }}</a>
-          {% endif %}
         {% endif %}
         <a href="#security">{{ t("账号安全") }}</a>
         <a href="#websites">{{ t("已使用的网站") }}</a>
@@ -35,58 +22,20 @@
       <a class="account-home-link" href="{{ url_for('web.home') }}">{{ t("返回网站首页 →") }}</a>
     </aside>
     <div class="account-sections">
-      <section id="profile" class="panel account-panel" data-avatar-editor aria-labelledby="profile-title">
-        <div class="account-section-heading">
-          <div><h2 id="profile-title">{{ t("个人资料") }}</h2></div><span class="account-chip">{{ t("统一账号") }}</span>
-        </div>
-        <div class="account-identity">
-          <span class="avatar avatar-large avatar-live-preview" data-avatar-live-preview style="--avatar-color:{{ current_user.avatar_color }}" data-avatar-fallback="{{ current_user.display_name[:1]|upper }}">
-            <img src="{{ url_for('web.public_avatar', subject=current_user.sub) }}" alt="{{ t("当前头像") }}" data-avatar-current-image>
-            <canvas width="192" height="192" data-avatar-live-canvas hidden></canvas>
-          </span>
-          <div><h3>{{ current_user.display_name }}</h3><p>@{{ current_user.username }}</p></div>
-        </div>
-        <details class="account-disclosure avatar-disclosure">
-          <summary>{{ t("更换头像") }} <span class="disclosure-hint">{{ t("图片或文字头像") }}</span></summary>
-          <div class="account-disclosure-body avatar-controls">
-            <form method="post" action="{{ url_for('web.account_avatar_upload') }}" enctype="multipart/form-data" data-avatar-form>
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <div class="avatar-file-row">
-                <label class="button secondary avatar-file-button" for="avatar-file">{{ t("选择图片") }}</label>
-                <input id="avatar-file" class="avatar-file-input" type="file" name="avatar" accept="image/jpeg,image/png,image/webp" data-avatar-input required>
-                <span class="avatar-file-name" data-avatar-file-name>{{ t("尚未选择图片") }}</span>
-              </div>
-              <p class="field-help avatar-format-help">{{ t("支持 JPEG、PNG、WebP，最大 5 MiB。") }}</p>
-              <div class="avatar-crop-stage" data-avatar-crop-stage hidden>
-                <canvas width="512" height="512" data-avatar-canvas aria-label="{{ t("头像裁剪区域") }}"></canvas>
-                <span class="avatar-crop-mask" aria-hidden="true"></span><span class="avatar-crop-hint" aria-hidden="true">{{ t("拖动图片调整位置") }}</span>
-              </div>
-              <label class="avatar-zoom-control" data-avatar-zoom-wrap hidden>{{ t("缩放") }}<input type="range" min="1" max="3" step="0.01" value="1" data-avatar-zoom></label>
-              <p class="field-help">{{ t("在固定圆框下拖动或缩放图片，上方头像会实时预览。") }}</p>
-              <p class="avatar-editor-status" data-avatar-status aria-live="polite"></p>
-              <div class="account-form-actions"><button class="button avatar-save-button" type="submit" data-avatar-save disabled>{{ t("保存头像") }}</button></div>
-            </form>
-            {% if current_user.avatar_file %}
-            <form method="post" action="{{ url_for('web.account_avatar_delete') }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <div><button class="link-button account-danger-link" type="submit">{{ t("移除图片，使用文字头像") }}</button></div>
-            </form>
-            {% endif %}
-            <form class="avatar-color-form" method="post" action="{{ url_for('web.account_avatar_color') }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <label>{{ t("文字头像背景色") }}<input type="color" name="avatar_color" value="{{ current_user.avatar_color }}"></label>
-              <button class="button secondary" type="submit">{{ t("保存颜色") }}</button>
-              <p class="field-help">{{ t("未设置图片时，显示名称的首字会作为头像。") }}</p>
-            </form>
-          </div>
-        </details>
+      <section id="profile" class="panel account-panel">
+        <h2>{{ t('统一账号') }}</h2>
+        {% if latest and latest.status == 'pending' %}
+          <p class="flash">{{ t("待审核昵称") }} · {{ latest.nickname }}</p>
+        {% elif latest and latest.status == 'rejected' %}
+          <p class="flash warning">{{ t("申请未通过") }} · {{ latest.nickname }} {{ latest.reason }}</p>
+        {% endif %}
         <form class="account-profile-form" method="post" action="{{ url_for('web.account', next=request.args.get('next')) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="profile">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="nickname">
           <div class="account-fields">
             <label>{{ t("用户名") }}<input value="{{ current_user.username }}" readonly aria-describedby="username-help"><span id="username-help" class="field-help">{{ t("用于登录，无法在此修改。") }}</span></label>
-            <label>{{ t("显示名称") }}<input name="display_name" maxlength="80" value="{{ current_user.display_name }}" autocomplete="nickname" required><span class="field-help">{{ t("其他网站中展示的名称，最多 80 个字符。") }}</span></label>
+            <label>{{ t("昵称") }}<input name="nickname" maxlength="80" value="{{ current_user.nickname }}" autocomplete="nickname" required><span class="field-help">{{ t("审核通过后，所有网站将展示新昵称。") }}</span></label>
           </div>
-          <div class="account-form-actions"><button class="button" type="submit">{{ t("保存资料") }}</button></div>
+          <div class="account-form-actions"><button class="button" type="submit" {% if current_user.must_change_password or (latest and latest.status == "pending") %}disabled{% endif %}>{{ t("申请修改昵称") }}</button></div>
         </form>
       </section>
       {% if governance_details %}

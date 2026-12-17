@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import unicodedata
 from datetime import timedelta
 from functools import wraps
 from urllib.parse import urlsplit
@@ -23,32 +24,18 @@ from flask import (
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from .account_repository import AccountConflictError, account_repository
+from .account_repository import account_repository
 from .admin_repository import USER_SEARCH, admin_repository
-from .avatar_gateway import AvatarGatewayError
-from .avatars import (
-    AvatarError,
-    avatar_response,
-    delete_avatar_file,
-    normalize_avatar_color,
-    staged_avatar_upload,
-    store_avatar,
-)
+from .avatars import avatar_response
 from .backchannel import deliver_pending_jobs, queue_logout
-from .community_features import (
-    community_features,
-    invite_registration_enabled,
-    set_community_feature,
-)
 from .extensions import authorization, db
 from .i18n import translate
 from .models import (
     AppMembership,
     AuditLog,
     BackchannelJob,
-    Invitation,
-    LegacyCredential,
     LoginAlias,
+    NicknameRequest,
     OAuth2Client,
     User,
     utc_now,
@@ -156,17 +143,14 @@ def record_admin_action(action: str) -> None:
         db.session.commit()
 
 
-def _create_user(username: str, display_name: str, password: str, *, admin: bool = False) -> User:
+def _create_user(username: str, password: str) -> User:
     username, username_key = normalize_username(username)
-    display_name = display_name.strip()
-    if not display_name or len(display_name) > 80:
-        raise ValueError("显示名称需要在 1-80 个字符之间")
     item = User(
         username=username,
         username_key=username_key,
-        display_name=display_name,
+        nickname=username,
         password_hash=hash_password(password),
-        is_system_admin=admin,
+        must_change_password=True,
         terms_accepted_at=utc_now(),
     )
     db.session.add(item)
@@ -182,8 +166,6 @@ def template_context():
     return {
         "current_user": getattr(g, "current_user", None),
         "csrf_token": csrf_token,
-        "registration_enabled": current_app.config["REGISTRATION_ENABLED"],
-        "invite_registration_enabled": invite_registration_enabled,
     }
 
 
@@ -206,6 +188,8 @@ def home():
                     )
                 ).all()
             )
+    clients = [c for c in clients if c.show_on_homepage]
+    memberships.intersection_update(c.client_id for c in clients)
     clients.sort(
         key=lambda client: (
             HOME_CLIENT_META.get(client.client_id, {}).get("order", len(HOME_CLIENT_META)),
@@ -227,72 +211,6 @@ def health():
     else:
         db.session.execute(select(1)).scalar_one()
     return jsonify(status="ok")
-
-
-@web.route("/register", methods=["GET", "POST"])
-def register():
-    if g.current_user:
-        return redirect(safe_next(request.values.get("next"), url_for("web.account")))
-    if not current_app.config["REGISTRATION_ENABLED"]:
-        return render_template("register.html", disabled=True), 403
-    next_url = safe_next(request.values.get("next"))
-    if request.method == "POST":
-        require_csrf()
-        try:
-            verified = verify_turnstile("register")
-        except TurnstileUnavailable:
-            flash("人机验证服务暂时不可用，请稍后重试。", "error")
-            return render_template("register.html", disabled=False), 503
-        if not verified:
-            flash("请完成人机验证后重试。", "error")
-            return render_template("register.html", disabled=False), 400
-        subject = request.remote_addr or "unknown"
-        if rate_limited(
-            "register",
-            subject,
-            seconds=86400,
-            limit=current_app.config["REGISTER_LIMIT_PER_DAY"],
-        ):
-            flash("注册尝试过于频繁，请稍后再试。", "error")
-            return render_template("register.html", disabled=False), 429
-        if request.form.get("accept_terms") != "yes":
-            flash("请先同意统一账号隐私说明。", "error")
-            return render_template("register.html", disabled=False), 400
-        password = request.form.get("password", "")
-        if password != request.form.get("confirm_password", ""):
-            flash("两次输入的密码不一致。", "error")
-            return render_template("register.html", disabled=False), 400
-        from .governance import normalize_email, redeem_invitation, request_verification, write_lock
-        if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") != "sqlite":
-            abort(503, "注册需要 SQLite 主库")
-        try:
-            email = normalize_email(request.form.get("email", ""))
-            if (
-                not current_app.config.get("RESEND_API_KEY")
-                or not current_app.config.get("MAIL_FROM")
-            ):
-                raise ValueError("邮件验证服务尚未配置，请联系管理员")
-            with write_lock():
-                user = _create_user(request.form.get("username", ""),
-                                    request.form.get("display_name", ""), password)
-                user.email = email
-                if invite_registration_enabled():
-                    redeem_invitation(request.form.get("invite", ""), user)
-                record_rate_event("register", subject, True)
-                audit("auth.register", target=user)
-                session, raw_token = create_web_session(user)
-                request_verification(user.id, email, locked=True)
-        except (ValueError, IntegrityError, AccountConflictError) as exc:
-            db.session.rollback()
-            record_rate_event("register", subject, False)
-            db.session.commit()
-            flash(str(exc) if isinstance(exc, ValueError) else "用户名或邮箱已存在", "error")
-            status = 400 if isinstance(exc, ValueError) else 409
-            return render_template("register.html", disabled=False), status
-        response = continue_after_form(next_url or url_for("web.account"))
-        set_session_cookie(response, raw_token)
-        return response
-    return render_template("register.html", disabled=False)
 
 
 @web.route("/login", methods=["GET", "POST"])
@@ -366,22 +284,8 @@ def account():
     if request.method == "POST":
         require_csrf()
         action = request.form.get("action")
-        if action == "profile":
-            display_name = request.form.get("display_name", "").strip()
-            if not display_name or len(display_name) > 80:
-                flash("显示名称需要在 1-80 个字符之间。", "error")
-            else:
-                if d1:
-                    if not account_repository().update_profile(
-                        g.current_user.id, display_name, ip=client_ip()
-                    ):
-                        abort(409, "账号已被删除")
-                else:
-                    g.current_user.display_name = display_name
-                    audit("account.profile_updated", target=g.current_user)
-                    db.session.commit()
-                g.current_user.display_name = display_name
-                flash("资料已更新。", "success")
+        if action == "nickname":
+            return submit_nickname()
         elif action == "password":
             current_password = request.form.get("current_password", "")
             new_password = request.form.get("new_password", "")
@@ -418,12 +322,6 @@ def account():
                     else:
                         g.current_user.password_hash = password_hash
                         g.current_user.must_change_password = False
-                        for credential in db.session.scalars(
-                            select(LegacyCredential).where(
-                                LegacyCredential.user_id == g.current_user.id
-                            )
-                        ):
-                            db.session.delete(credential)
                         revoke_user_sessions(g.current_user.id)
                         revoke_user_oauth_tokens(g.current_user.id)
                         audit("account.password_changed", target=g.current_user)
@@ -444,7 +342,7 @@ def account():
     return render_account_page()
 
 
-def render_account_page(*, issued_invitation: dict | None = None):
+def render_account_page():
     from .governance import personal_governance_details
 
     if current_app.config["ACCOUNTS_DATABASE_BACKEND"] == "d1":
@@ -468,109 +366,13 @@ def render_account_page(*, issued_invitation: dict | None = None):
         memberships=memberships,
         aliases=aliases,
         governance_details=governance_details,
-        issued_invitation=issued_invitation,
+        latest=db.session.scalar(
+            select(NicknameRequest)
+            .filter_by(user_id=g.current_user.id)
+            .order_by(NicknameRequest.id.desc())
+            .limit(1)
+        ),
     )
-
-
-@web.post("/account/avatar")
-@login_required
-def account_avatar_upload():
-    require_csrf()
-    upload = request.files.get("avatar")
-    if upload is None:
-        flash("请选择头像文件。", "error")
-        return redirect(url_for("web.account"))
-    old_filename = g.current_user.avatar_file
-    new_filename = None
-    try:
-        with staged_avatar_upload(upload.stream) as temporary_path:
-            new_filename = store_avatar(g.current_user, temporary_path)
-        if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
-            if not account_repository().update_avatar(
-                g.current_user.id,
-                avatar_file=new_filename,
-                action="account.avatar_updated",
-                ip=client_ip(),
-            ):
-                abort(409, "账号已被删除")
-        else:
-            g.current_user.avatar_file = new_filename
-            g.current_user.avatar_updated_at = utc_now()
-            audit("account.avatar_updated", target=g.current_user)
-            db.session.commit()
-    except (AvatarError, AvatarGatewayError) as exc:
-        if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") != "d1":
-            db.session.rollback()
-        if new_filename:
-            try:
-                delete_avatar_file(g.current_user, new_filename)
-            except AvatarGatewayError:
-                current_app.logger.exception("Could not remove avatar after failed update")
-        message = str(exc) if isinstance(exc, AvatarError) else "头像存储服务暂不可用，请稍后重试。"
-        flash(message, "error")
-        return redirect(url_for("web.account"))
-    except Exception:
-        if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") != "d1":
-            db.session.rollback()
-        if new_filename:
-            try:
-                delete_avatar_file(g.current_user, new_filename)
-            except AvatarGatewayError:
-                current_app.logger.exception("Could not remove avatar after failed update")
-        raise
-    try:
-        delete_avatar_file(g.current_user, old_filename)
-    except AvatarGatewayError:
-        current_app.logger.exception("Could not remove replaced avatar")
-    flash("头像已更新。", "success")
-    return redirect(url_for("web.account"))
-
-
-@web.post("/account/avatar/delete")
-@login_required
-def account_avatar_delete():
-    require_csrf()
-    old_filename = g.current_user.avatar_file
-    if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
-        if not account_repository().update_avatar(
-            g.current_user.id,
-            avatar_file=None,
-            action="account.avatar_deleted",
-            ip=client_ip(),
-        ):
-            abort(409, "账号已被删除")
-    else:
-        g.current_user.avatar_file = None
-        g.current_user.avatar_updated_at = utc_now()
-        audit("account.avatar_deleted", target=g.current_user)
-        db.session.commit()
-    try:
-        delete_avatar_file(g.current_user, old_filename)
-    except AvatarGatewayError:
-        current_app.logger.exception("Could not remove deleted avatar")
-    flash("头像已移除。", "success")
-    return redirect(url_for("web.account"))
-
-
-@web.post("/account/avatar/color")
-@login_required
-def account_avatar_color():
-    require_csrf()
-    raw_color = request.form.get("avatar_color", "").strip().lower()
-    color = normalize_avatar_color(raw_color)
-    if color != raw_color:
-        flash("请选择有效的头像背景色。", "error")
-        return redirect(url_for("web.account"))
-    if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
-        if not account_repository().update_avatar_color(g.current_user.id, color, ip=client_ip()):
-            abort(409, "账号已被删除")
-    else:
-        g.current_user.avatar_color = color
-        g.current_user.avatar_updated_at = utc_now()
-        audit("account.avatar_color_updated", target=g.current_user)
-        db.session.commit()
-    flash("头像背景色已更新。", "success")
-    return redirect(url_for("web.account"))
 
 
 @web.get("/avatars/<uuid:subject>")
@@ -579,29 +381,9 @@ def public_avatar(subject):
         user = account_repository().find_by_sub(str(subject))
     else:
         user = db.session.scalar(select(User).where(User.sub == str(subject)))
-    if user is None or user.merged_into_user_id is not None:
+    if user is None:
         abort(404)
     return avatar_response(user)
-
-
-@web.get("/api/community-features")
-def public_community_features():
-    return jsonify(community_features())
-
-
-@web.post("/admin/community-features/<name>")
-@admin_required
-def admin_community_feature(name):
-    require_csrf()
-    if name not in {"invitations", "comments", "messages"}:
-        abort(404)
-    value = request.form.get("enabled")
-    if value not in {"0", "1"}:
-        abort(400)
-    if name == "invitations" and not current_app.config["REGISTRATION_ENABLED"]:
-        abort(409, "注册暂未开放。")
-    set_community_feature(name, value == "1")
-    return redirect(url_for("web.admin", _anchor="community-features"), code=303)
 
 
 def _admin_list_params():
@@ -659,10 +441,27 @@ def admin():
         failed_jobs = db.session.scalar(
             select(func.count(BackchannelJob.id)).where(BackchannelJob.status == "failed")
         )
+    view = request.args.get("view", "users")
+    if view not in {"users", "applications", "new", "reviews", "history"}:
+        abort(404)
+    reviews = select(NicknameRequest, User).join(User, User.id == NicknameRequest.user_id)
+    if view == "history":
+        reviews = (
+            reviews.where(NicknameRequest.status != "pending")
+            .order_by(NicknameRequest.id.desc())
+            .limit(100)
+        )
+    else:
+        reviews = (
+            reviews.where(NicknameRequest.status == "pending")
+            .order_by(NicknameRequest.id)
+            .limit(100)
+        )
     return render_template(
         "admin.html",
+        view=view,
+        reviews=db.session.execute(reviews).all() if view in {"reviews", "history"} else [],
         query=query,
-        features=community_features(),
         users=users,
         clients=clients,
         membership_map=membership_map,
@@ -700,10 +499,6 @@ def admin_reset_password(user_id: int):
     else:
         target.password_hash = password_hash
         target.must_change_password = True
-        for credential in db.session.scalars(
-            select(LegacyCredential).where(LegacyCredential.user_id == target.id)
-        ):
-            db.session.delete(credential)
         revoke_user_access(target.id)
     queue_logout(target, "password_reset")
     if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") != "d1":
@@ -728,13 +523,10 @@ def admin_delete_user(user_id: int):
             abort(404)
         if error == "active":
             abort(409, "请先停用账号，确认各网站会话退出后再删除")
-        if error == "merge_target":
-            abort(409, "该账号仍是其他已合并账号的目标，不能删除")
         if error == "pending_logout":
             abort(409, "该账号仍有未完成的退出通知，请处理后再删除")
         if error:
             abort(409, "账号状态已变化，请刷新后重试")
-        delete_avatar_file(target, target.avatar_file)
         flash(translate("账号 {username} 已永久删除。", username=target.username), "success")
         return redirect(url_for("web.admin"))
     target = db.get_or_404(User, user_id)
@@ -742,8 +534,6 @@ def admin_delete_user(user_id: int):
         abort(409, "不能删除自己的账号")
     if target.is_active:
         abort(409, "请先停用账号，确认各网站会话退出后再删除")
-    if db.session.scalar(select(User.id).where(User.merged_into_user_id == target.id)):
-        abort(409, "该账号仍是其他已合并账号的目标，不能删除")
     unfinished_logout_count = db.session.scalar(
         select(func.count(BackchannelJob.id)).where(
             BackchannelJob.user_id == target.id,
@@ -755,16 +545,7 @@ def admin_delete_user(user_id: int):
 
     target_sub = target.sub
     target_username = target.username
-    avatar_filename = target.avatar_file
-    for invitation in db.session.scalars(select(Invitation).where(
-        (Invitation.inviter_id == target.id) | (Invitation.invitee_id == target.id)
-    )):
-        invitation.detached_at = utc_now()
-        if invitation.inviter_id == target.id:
-            invitation.inviter_id = None
-            invitation.revoked_at = invitation.revoked_at or utc_now()
-        if invitation.invitee_id == target.id:
-            invitation.invitee_id = None
+    db.session.query(NicknameRequest).filter_by(user_id=target.id).delete()
     for log in db.session.scalars(
         select(AuditLog).where(
             (AuditLog.actor_user_id == target.id) | (AuditLog.target_user_id == target.id)
@@ -780,91 +561,39 @@ def admin_delete_user(user_id: int):
     )
     db.session.delete(target)
     db.session.commit()
-    delete_avatar_file(target, avatar_filename)
     flash(translate("账号 {username} 已永久删除。", username=target_username), "success")
-    return redirect(url_for("web.admin"))
-
-
-@web.post("/admin/users/merge")
-@admin_required
-def admin_merge_users():
-    require_csrf()
-    record_admin_action("admin.merge_users_attempt")
-    if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
-        source_id = int(request.form.get("source_user_id", "0"))
-        target_id = int(request.form.get("target_user_id", "0"))
-        if source_id == g.current_user.id:
-            abort(409, "不能把当前管理员账号作为合并来源")
-        _source, _target, error = admin_repository().merge_users(
-            source_id, target_id, actor_id=g.current_user.id, ip=client_ip()
-        )
-        if error == "not_found":
-            abort(404)
-        if error == "invalid":
-            abort(409, "合并来源和目标无效")
-        if error:
-            abort(409, "账号状态已变化，请刷新后重试")
-        flash("账号已经合并；来源账号已停用。", "success")
-        return redirect(url_for("web.admin"))
-    source = db.get_or_404(User, int(request.form.get("source_user_id", "0")))
-    target = db.get_or_404(User, int(request.form.get("target_user_id", "0")))
-    if source.id == target.id or source.merged_into_user_id or target.merged_into_user_id:
-        abort(409, "合并来源和目标无效")
-    if source.id == g.current_user.id:
-        abort(409, "不能把当前管理员账号作为合并来源")
-    for alias in list(source.aliases):
-        alias.user_id = target.id
-    for credential in db.session.scalars(
-        select(LegacyCredential).where(LegacyCredential.user_id == source.id)
-    ):
-        credential.user_id = target.id
-    # Queue logout while the source still owns its memberships. The lookup in
-    # queue_logout triggers an autoflush, so doing this after the transfer would
-    # lose the clients whose source-account sessions must be revoked.
-    queue_logout(source, "account_merged")
-    for membership in db.session.scalars(
-        select(AppMembership).where(AppMembership.user_id == source.id)
-    ):
-        existing = db.session.scalar(
-            select(AppMembership).where(
-                AppMembership.user_id == target.id,
-                AppMembership.client_id == membership.client_id,
-            )
-        )
-        if existing:
-            existing.first_authorized_at = min(
-                existing.first_authorized_at, membership.first_authorized_at
-            )
-            existing.last_authorized_at = max(
-                existing.last_authorized_at, membership.last_authorized_at
-            )
-            db.session.delete(membership)
-        else:
-            membership.user_id = target.id
-    revoke_user_sessions(source.id)
-    revoke_user_oauth_tokens(source.id)
-    target.is_system_admin = target.is_system_admin or source.is_system_admin
-    source.is_system_admin = False
-    source.is_active = False
-    source.merged_into_user_id = target.id
-    for invitation in db.session.scalars(select(Invitation).where(
-        Invitation.inviter_id == source.id, Invitation.redeemed_at.is_(None)
-    )):
-        invitation.revoked_at = invitation.revoked_at or utc_now()
-    audit("admin.users_merged", target=target, details={"sourceSub": source.sub})
-    db.session.commit()
-    flash("账号已经合并；来源账号已停用。", "success")
     return redirect(url_for("web.admin"))
 
 
 @web.get("/admin/audit")
 @admin_required
 def admin_audit():
-    if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
-        logs = admin_repository().audit_logs()
-    else:
-        logs = db.session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(200)).all()
-    return render_template("audit.html", logs=logs)
+    from .analytics import mask_ip
+
+    action = request.args.get("action", "").strip()[:120]
+    username = request.args.get("username", "").strip()[:32]
+    page = max(1, min(100000, request.args.get("page", 1, type=int)))
+    stmt = select(AuditLog)
+    if action:
+        stmt = stmt.where(AuditLog.action.contains(action, autoescape=True))
+    if username:
+        ids = select(User.id).where(User.username.contains(username, autoescape=True))
+        stmt = stmt.where(AuditLog.actor_user_id.in_(ids) | AuditLog.target_user_id.in_(ids))
+    logs = db.session.scalars(
+        stmt.order_by(AuditLog.id.desc()).offset((page - 1) * 50).limit(51)
+    ).all()
+    ids = {uid for log in logs for uid in (log.actor_user_id, log.target_user_id) if uid}
+    names = dict(db.session.execute(select(User.id, User.username).where(User.id.in_(ids))).all())
+    return render_template(
+        "audit.html",
+        logs=logs[:50],
+        more=len(logs) > 50,
+        page=page,
+        action=action,
+        username=username,
+        names=names,
+        mask_ip=mask_ip,
+    )
 
 
 @web.route("/admin/backchannel", methods=["GET", "POST"])
@@ -947,7 +676,7 @@ def oauth_authorize():
             error = LoginRequiredError(redirect_uri=redirect_uri)
             error.state = oauth_request.payload.state
             return authorization.handle_error_response(oauth_request, error)
-        endpoint = "web.register" if request.args.get("screen_hint") == "signup" else "web.login"
+        endpoint = "web.login"
         return redirect(url_for(endpoint, next=next_url))
     if g.current_user.must_change_password:
         flash("继续授权前必须修改临时密码。", "warning")
@@ -1016,3 +745,100 @@ def backchannel_status():
             ).all()
         )
     return jsonify(counts)
+
+
+def submit_nickname():
+    from .governance import write_lock
+
+    name = unicodedata.normalize("NFC", request.form.get("nickname", "").strip())
+    if not 1 <= len(name) <= 80 or not name.isprintable():
+        abort(422, "昵称须为 1–80 个可显示字符。")
+    with write_lock():
+        user = db.session.get(User, g.current_user.id, populate_existing=True)
+        if not user or not user.is_active or user.must_change_password:
+            abort(403)
+        if name == user.nickname or db.session.scalar(
+            select(NicknameRequest.id).filter_by(user_id=user.id, status="pending")
+        ):
+            abort(409, "昵称没有变化或已有申请待审核。")
+        db.session.add(NicknameRequest(user_id=user.id, nickname=name))
+        audit("nickname.submitted", target=user)
+    flash("已提交审核，审核期间沿用当前昵称。", "success")
+    return redirect(url_for("web.account"), code=303)
+
+
+@web.post("/admin/users")
+@admin_required
+def provision_account():
+    require_csrf()
+    record_admin_action("admin.create_attempt")
+    try:
+        target = _create_user(
+            request.form.get("username", ""), request.form.get("temporary_password", "")
+        )
+        audit("admin.created", target=target)
+        db.session.commit()
+    except (ValueError, IntegrityError) as exc:
+        db.session.rollback()
+        flash(str(exc) if isinstance(exc, ValueError) else "用户名已存在。", "error")
+        return redirect(url_for("web.admin", view="new"), code=303)
+    flash("账号已创建，首次登录须修改密码。", "success")
+    return redirect(url_for("web.admin", q=target.username), code=303)
+
+
+@web.post("/admin/nicknames/<int:item_id>")
+@admin_required
+def review_nickname(item_id):
+    from .governance import write_lock
+
+    require_csrf()
+    action = request.form.get("decision")
+    reason = request.form.get("reason", "").strip()
+    if action not in {"approved", "rejected"} or len(reason) > 300:
+        abort(422)
+    with write_lock():
+        item = db.get_or_404(NicknameRequest, item_id)
+        if item.status != "pending":
+            abort(409)
+        target = db.get_or_404(User, item.user_id)
+        if action == "approved":
+            if not target.is_active:
+                abort(409)
+            target.nickname = item.nickname
+        item.status, item.reason = action, reason if action == "rejected" else ""
+        item.decided_at, item.reviewer_sub = utc_now(), g.current_user.sub
+        audit("admin.nickname." + action, target=target, details={"request": item.id})
+    flash("审核结果已保存。", "success")
+    return redirect(url_for("web.admin", view="reviews"), code=303)
+
+
+@web.post("/admin/users/<int:user_id>/reset-nickname")
+@admin_required
+def reset_nickname(user_id):
+    from .governance import write_lock
+
+    require_csrf()
+    with write_lock():
+        target = db.get_or_404(User, user_id)
+        target.nickname = target.username
+        db.session.query(NicknameRequest).filter_by(user_id=user_id, status="pending").update(
+            dict(status="cancelled", decided_at=utc_now(), reviewer_sub=g.current_user.sub)
+        )
+        audit("admin.nickname.reset", target=target)
+    return redirect(url_for("web.admin", q=target.username), code=303)
+
+
+@web.post("/admin/applications/<int:item_id>")
+@admin_required
+def application_setting(item_id):
+    require_csrf()
+    field, value = request.form.get("field"), request.form.get("enabled")
+    if field not in {"show_on_homepage", "is_active"} or value not in {"0", "1"}:
+        abort(422)
+    client = db.get_or_404(OAuth2Client, item_id)
+    setattr(client, field, value == "1")
+    audit(
+        "admin.application." + field, details={"client": client.client_id, "enabled": value == "1"}
+    )
+    db.session.commit()
+    return redirect(url_for("web.admin", view="applications"), code=303)

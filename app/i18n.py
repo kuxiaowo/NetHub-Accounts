@@ -47,7 +47,7 @@ def init_i18n(app):
         return response
 
     def language_url(language):
-        # Keep OAuth next/state and invitation query values intact.
+        # Keep OAuth next/state query values intact.
         pairs = [(key, value) for key, value in request.args.items(multi=True) if key != "lang"]
         return request.path + "?" + urlencode(pairs + [("lang", language)])
 
@@ -62,7 +62,7 @@ def init_i18n(app):
     @app.errorhandler(HTTPException)
     def localized_page_error(error):
         # OAuth, API and machine-readable endpoints retain their protocol response.
-        paths = ("/account", "/email/", "/invitations", "/admin", "/login", "/register")
+        paths = ("/account", "/email/", "/admin", "/login")
         if (
             not request.path.startswith(paths)
             or request.path.startswith("/admin/analytics/")

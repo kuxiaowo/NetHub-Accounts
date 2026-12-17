@@ -7,6 +7,11 @@ let currentPage = 1;
 let revealIp = false;
 let lastTotal = 0;
 
+const preset = new URLSearchParams(location.search);
+const selector = form.elements.site;
+if ([...selector.options].some(option => option.value === preset.get("site"))) {
+  selector.value = preset.get("site");
+}
 const labels = {accounts:"Accounts",wiki:"Campus Wiki",todo:"Todo",cas:"Codex CAS",techx:"TechX"};
 const number = (value) => new Intl.NumberFormat(locale).format(Number(value || 0));
 const dateText = (value) => value ? new Date(value).toLocaleString(locale) : "—";
@@ -103,7 +108,7 @@ function renderEvents(data) {
     const name = data.userNames[event.user_sub];
     const values = [dateText(event.occurred_at), labels[event.site] || event.site,
       name ? `${name.displayName} (@${name.username})` : event.user_sub || t("匿名"),
-      event.ip || event.ipMasked, `${event.method} ${event.path}`, event.status,
+      event.ip || event.ipMasked, event.operation ? event.operation + " · " + event.path : `${event.method} ${event.path}`, event.status,
       `${Math.round(event.duration_ms)} ms`, event.ray_id || "—"];
     values.forEach((value, index) => tr.append(node("td", index === 5 && event.status >= 500 ? "status-error" : "", value)));
     const cell = node("td");
@@ -156,6 +161,7 @@ async function load() {
 form.addEventListener("submit", (event) => {event.preventDefault(); currentPage = 1; load();});
 form.elements.range.addEventListener("change", () => {
   const custom = form.elements.range.value === "custom";
+  if (custom) form.querySelector(".extra-filters").open = true;
   form.elements.from.disabled = !custom; form.elements.to.disabled = !custom;
 });
 form.elements.range.dispatchEvent(new Event("change"));
