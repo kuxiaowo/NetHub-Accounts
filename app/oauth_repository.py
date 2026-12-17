@@ -198,9 +198,9 @@ class D1OAuthRepository(OAuthRepository):
 
     def get_user(self, user_id: int):
         result = self.client.execute(
-            "SELECT id, sub, username, username_key, display_name, avatar_file, "
-            "avatar_updated_at, avatar_color, password_hash, is_active, is_system_admin, "
-            "must_change_password, terms_accepted_at, merged_into_user_id, created_at, updated_at "
+            "SELECT id, sub, username, username_key, nickname, "
+            "password_hash, is_active, is_system_admin, "
+            "must_change_password, terms_accepted_at, created_at, updated_at "
             "FROM users WHERE id = ? LIMIT 1",
             [user_id],
         )

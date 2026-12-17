@@ -31,15 +31,12 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'test.sqlite3').as_posix()}")
     monkeypatch.setenv("ACCOUNTS_ISSUER", "https://accounts.test")
     monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
-    monkeypatch.setenv("REGISTRATION_ENABLED", "true")
-    monkeypatch.delenv("REGISTRATION_MODE", raising=False)
+    monkeypatch.setenv("ACCOUNTS_ANALYTICS_DB", str(tmp_path / "analytics.db"))
     application = create_app(
         {
             "TESTING": True,
             "BACKCHANNEL_WORKER_ENABLED": False,
             "SESSION_COOKIE_SECURE": False,
-            "REGISTRATION_ENABLED": True,
-            "AVATAR_UPLOAD_DIR": tmp_path / "avatars",
             "RESEND_API_KEY": "test-resend-key",
             "MAIL_FROM": "test@example.test",
         }
@@ -68,7 +65,7 @@ def create_user(username="alice", password="password-123", *, admin=False):
     user = User(
         username=normalized,
         username_key=key,
-        display_name=normalized.title(),
+        nickname=normalized.title(),
         password_hash=hash_password(password),
         is_system_admin=admin,
         is_active=True,

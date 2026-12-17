@@ -180,7 +180,7 @@ def test_signup_hint_opens_registration_and_preserves_authorization(app, client)
     )
 
     assert response.status_code == 302
-    assert urlsplit(response.location).path == "/register"
+    assert urlsplit(response.location).path == "/login"
     assert parse_qs(urlsplit(response.location).query)["next"][0].startswith("/oauth/authorize?")
 
 

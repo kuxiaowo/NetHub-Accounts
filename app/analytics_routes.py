@@ -48,15 +48,18 @@ def user_names(subs: list[str]) -> dict:
         return {}
     if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
         placeholders = ",".join("?" for _ in subs)
-        rows = current_app.extensions["d1_gateway_client"].execute(
-            f"SELECT sub,username,display_name FROM users WHERE sub IN ({placeholders})", subs
-        ).get("rows") or []
+        rows = (
+            current_app.extensions["d1_gateway_client"]
+            .execute(f"SELECT sub,username,nickname FROM users WHERE sub IN ({placeholders})", subs)
+            .get("rows")
+            or []
+        )
     else:
         rows = db.session.scalars(select(User).where(User.sub.in_(subs))).all()
     return {
         row["sub"] if isinstance(row, dict) else row.sub: {
             "username": row["username"] if isinstance(row, dict) else row.username,
-            "displayName": row["display_name"] if isinstance(row, dict) else row.display_name,
+            "displayName": row["nickname"] if isinstance(row, dict) else row.nickname,
         }
         for row in rows
     }
@@ -64,7 +67,18 @@ def user_names(subs: list[str]) -> dict:
 
 @traffic.get("/admin/analytics")
 def page():
-    return render_template("analytics.html")
+    titles = dict(
+        overview="数据概览",
+        access="访问记录",
+        security="登录与安全",
+        admin="管理员操作",
+        member="用户操作",
+        device="设备与 IP",
+    )
+    category = request.args.get("category", "overview")
+    if category not in titles:
+        abort(404)
+    return render_template("analytics.html", category=category, heading=titles[category])
 
 
 @traffic.get("/admin/analytics/summary")
@@ -121,18 +135,31 @@ def export_csv():
         result = analytics.event_rows(connection, query, export=True)
     output = io.StringIO()
     fields = [
-        "occurred_at", "site", "host", "method", "path", "status", "duration_ms",
-        "bytes_sent", "ipMasked", "user_sub", "user_agent", "referer", "country", "ray_id",
-        "browser_id", "accept_language", "client_hints", "client_info",
+        "occurred_at",
+        "site",
+        "operation",
+        "category",
+        "host",
+        "method",
+        "path",
+        "status",
+        "duration_ms",
+        "bytes_sent",
+        "ipMasked",
+        "user_sub",
+        "user_agent",
+        "referer",
+        "country",
+        "ray_id",
+        "browser_id",
+        "accept_language",
+        "client_hints",
+        "client_info",
     ]
     writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()
     writer.writerows(
-        {
-            key: csv_cell(value)
-            for key, value in event.items()
-        }
-        for event in result["events"]
+        {key: csv_cell(value) for key, value in event.items()} for event in result["events"]
     )
     response = current_app.response_class(output.getvalue(), mimetype="text/csv; charset=utf-8")
     response.headers["Content-Disposition"] = "attachment; filename=nethub-analytics.csv"

@@ -13,7 +13,7 @@ from .models import AuditLog, BackchannelJob, OAuth2Client
 
 USER_SEARCH = """(CAST(users.id AS TEXT) = :query
     OR instr(lower(users.username), lower(:query)) > 0
-    OR instr(lower(users.display_name), lower(:query)) > 0
+    OR instr(lower(users.nickname), lower(:query)) > 0
     OR instr(lower(users.email), lower(:query)) > 0)"""
 
 
@@ -99,9 +99,8 @@ class D1AdminRepository:
             "sub",
             "username",
             "username_key",
-            "display_name",
+            "nickname",
             "password_hash",
-            "avatar_color",
             "is_active",
             "is_system_admin",
             "must_change_password",
@@ -114,9 +113,8 @@ class D1AdminRepository:
             str(uuid.uuid4()),
             values["username"],
             values["username_key"],
-            values["display_name"],
+            values["nickname"],
             values["password_hash"],
-            "#6366f1",
             1,
             int(values.get("is_system_admin", False)),
             int(must_change_password),
@@ -247,10 +245,6 @@ class D1AdminRepository:
         target = D1AccountRepository._user(rows[0])
         if target.is_active:
             return target, "active"
-        if self.client.execute(
-            "SELECT 1 AS found FROM users WHERE merged_into_user_id=? LIMIT 1", [user_id]
-        ).get("rows"):
-            return target, "merge_target"
         pending = (
             self.client.execute(
                 "SELECT COUNT(*) AS count FROM backchannel_jobs WHERE user_id=? AND status<>'delivered'",
@@ -264,13 +258,11 @@ class D1AdminRepository:
         now = datetime.now().isoformat(sep=" ")
         eligibility = (
             "EXISTS (SELECT 1 FROM users u WHERE u.id=? AND u.is_active=0 "
-            "AND NOT EXISTS (SELECT 1 FROM users child WHERE child.merged_into_user_id=u.id) "
             "AND NOT EXISTS (SELECT 1 FROM backchannel_jobs j WHERE j.user_id=u.id AND j.status<>'delivered'))"
         )
         statements = [
             Statement(
                 "UPDATE users SET updated_at=updated_at WHERE id=? AND is_active=0 "
-                "AND NOT EXISTS (SELECT 1 FROM users child WHERE child.merged_into_user_id=users.id) "
                 "AND NOT EXISTS (SELECT 1 FROM backchannel_jobs j WHERE j.user_id=users.id AND j.status<>'delivered')",
                 [user_id],
             ),
@@ -305,7 +297,7 @@ class D1AdminRepository:
             "web_sessions",
             "user_app_memberships",
             "login_aliases",
-            "legacy_credentials",
+            "nickname_requests",
             "backchannel_jobs",
         ):
             statements.append(
@@ -316,7 +308,6 @@ class D1AdminRepository:
         statements.append(
             Statement(
                 "DELETE FROM users WHERE id=? AND is_active=0 "
-                "AND NOT EXISTS (SELECT 1 FROM users child WHERE child.merged_into_user_id=users.id) "
                 "AND NOT EXISTS (SELECT 1 FROM backchannel_jobs j WHERE j.user_id=users.id AND j.status<>'delivered')",
                 [user_id],
             )
@@ -329,102 +320,6 @@ class D1AdminRepository:
         ):
             return target, "changed"
         return target, None
-
-    def merge_users(self, source_id: int, target_id: int, *, actor_id: int, ip: str):
-        rows = (
-            self.client.execute(
-                "SELECT * FROM users WHERE id IN (?,?) ORDER BY id", [source_id, target_id]
-            ).get("rows")
-            or []
-        )
-        by_id = {int(row["id"]): D1AccountRepository._user(row) for row in rows}
-        source = by_id.get(source_id)
-        target = by_id.get(target_id)
-        if source is None or target is None:
-            return source, target, "not_found"
-        if source_id == target_id or source.merged_into_user_id or target.merged_into_user_id:
-            return source, target, "invalid"
-
-        now = datetime.now().isoformat(sep=" ")
-        eligible = (
-            "EXISTS (SELECT 1 FROM users s JOIN users t ON t.id=? "
-            "WHERE s.id=? AND s.merged_into_user_id IS NULL AND t.merged_into_user_id IS NULL AND s.id<>t.id)"
-        )
-        statements = [
-            Statement(
-                "UPDATE users SET updated_at=updated_at WHERE id=? AND merged_into_user_id IS NULL "
-                "AND EXISTS (SELECT 1 FROM users t WHERE t.id=? AND t.merged_into_user_id IS NULL AND t.id<>users.id)",
-                [source_id, target_id],
-            ),
-            Statement(
-                f"INSERT INTO backchannel_jobs (user_id,client_id,sid,reason,status,attempts,last_error,next_attempt_at,created_at,delivered_at) "
-                f"SELECT ?,m.client_id,NULL,'account_merged','pending',0,'',?,?,NULL FROM user_app_memberships m "
-                f"JOIN oauth2_clients c ON c.client_id=m.client_id WHERE m.user_id=? AND c.is_active=1 "
-                f"AND c.backchannel_logout_uri<>'' AND {eligible}",
-                [source_id, now, now, source_id, target_id, source_id],
-            ),
-            Statement(
-                f"UPDATE login_aliases SET user_id=?,updated_at=? WHERE user_id=? AND {eligible}",
-                [target_id, now, source_id, target_id, source_id],
-            ),
-            Statement(
-                f"UPDATE legacy_credentials SET user_id=?,updated_at=? WHERE user_id=? AND {eligible}",
-                [target_id, now, source_id, target_id, source_id],
-            ),
-            Statement(
-                f"INSERT INTO user_app_memberships (user_id,client_id,first_authorized_at,last_authorized_at) "
-                f"SELECT ?,m.client_id,m.first_authorized_at,m.last_authorized_at FROM user_app_memberships m "
-                f"WHERE m.user_id=? AND {eligible} ON CONFLICT(user_id,client_id) DO UPDATE SET "
-                "first_authorized_at=MIN(user_app_memberships.first_authorized_at,excluded.first_authorized_at),"
-                "last_authorized_at=MAX(user_app_memberships.last_authorized_at,excluded.last_authorized_at)",
-                [target_id, source_id, target_id, source_id],
-            ),
-            Statement(
-                f"DELETE FROM user_app_memberships WHERE user_id=? AND {eligible}",
-                [source_id, target_id, source_id],
-            ),
-            Statement(
-                f"UPDATE web_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND {eligible}",
-                [now, source_id, target_id, source_id],
-            ),
-            Statement(
-                f"UPDATE oauth2_tokens SET access_token_revoked_at=? WHERE user_id=? AND access_token_revoked_at=0 AND {eligible}",
-                [int(datetime.now().timestamp()), source_id, target_id, source_id],
-            ),
-            Statement(
-                f"UPDATE users SET is_system_admin=1,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM users s WHERE s.id=? AND s.is_system_admin=1) AND {eligible}",
-                [now, target_id, source_id, target_id, source_id],
-            ),
-            Statement(
-                f"INSERT INTO audit_logs (actor_user_id,target_user_id,action,ip_address,details_json,created_at) "
-                f"SELECT ?,?,?,?,?,? WHERE {eligible}",
-                [
-                    actor_id,
-                    target_id,
-                    "admin.users_merged",
-                    ip,
-                    json.dumps({"sourceSub": source.sub}, separators=(",", ":")),
-                    now,
-                    target_id,
-                    source_id,
-                ],
-            ),
-            Statement(
-                "UPDATE users SET is_system_admin=0,is_active=0,merged_into_user_id=?,updated_at=? "
-                "WHERE id=? AND merged_into_user_id IS NULL AND EXISTS "
-                "(SELECT 1 FROM users t WHERE t.id=? AND t.merged_into_user_id IS NULL AND t.id<>users.id)",
-                [target_id, now, source_id, target_id],
-            ),
-        ]
-        results = self.client.batch(statements)
-        if (
-            not results
-            or int(results[0].get("meta", {}).get("changes", 0)) != 1
-            or int(results[-1].get("meta", {}).get("changes", 0)) != 1
-        ):
-            return source, target, "changed"
-        return source, target, None
-
 
 def admin_repository():
     from flask import current_app

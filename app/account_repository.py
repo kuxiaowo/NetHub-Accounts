@@ -1,10 +1,8 @@
-"""Account reads and registration writes for SQLite and the D1 gateway."""
+"""Account reads and security updates for SQLite and the D1 gateway."""
 
 from __future__ import annotations
 
 import json
-import secrets
-import uuid
 from datetime import datetime
 from typing import Any
 
@@ -12,23 +10,17 @@ from sqlalchemy import select
 
 from .d1_gateway import D1GatewayClient, Statement
 from .extensions import db
-from .models import LegacyCredential, LoginAlias, User
+from .models import LoginAlias, User
 
 
 class AccountRepository:
     def find_login(self, alias_key: str): ...
-    def register(self, values: dict[str, Any], session_values: dict[str, Any], *, ip: str): ...
     def get_user(self, user_id: int): ...
     def active_admin_count(self) -> int: ...
-    def update_profile(self, user_id: int, display_name: str, *, ip: str) -> bool: ...
     def change_password(
         self, user_id: int, password_hash: str, session_values: dict[str, Any], *, ip: str
     ) -> bool: ...
     def account_details(self, user_id: int): ...
-    def update_avatar(
-        self, user_id: int, *, avatar_file: str | None, action: str, ip: str
-    ) -> bool: ...
-    def update_avatar_color(self, user_id: int, color: str, *, ip: str) -> bool: ...
     def find_by_sub(self, subject: str): ...
     def logout_all(self, user_id: int, *, ip: str) -> None: ...
     def home_data(self, user_id: int | None): ...
@@ -59,39 +51,7 @@ class SQLiteAccountRepository(AccountRepository):
         if alias is None:
             return None
         user = alias.user
-        legacy = db.session.scalars(
-            select(LegacyCredential).where(
-                LegacyCredential.user_id == user.id,
-                LegacyCredential.login_alias_key == alias_key,
-                LegacyCredential.is_active.is_(True),
-            )
-        ).all()
-        return user, legacy
-
-    def register(self, values, session_values, *, ip):
-        from .models import AuditLog, RateLimitEvent, WebSession
-
-        user = User(**values)
-        db.session.add(user)
-        db.session.flush()
-        db.session.add(
-            LoginAlias(
-                user_id=user.id,
-                alias=values["username"],
-                alias_key=values["username_key"],
-                source="central",
-            )
-        )
-        db.session.add(RateLimitEvent(action="register", subject=ip, succeeded=True))
-        db.session.add(
-            AuditLog(
-                target_user_id=user.id, action="auth.register", ip_address=ip, details_json="{}"
-            )
-        )
-        item = WebSession(user_id=user.id, **session_values)
-        db.session.add(item)
-        db.session.flush()
-        return user, item
+        return user
 
     def account_details(self, user_id):
         from .models import AppMembership, OAuth2Client
@@ -120,7 +80,6 @@ class D1AccountRepository(AccountRepository):
         item = User()
         for key, value in row.items():
             if key in {
-                "avatar_updated_at",
                 "terms_accepted_at",
                 "created_at",
                 "updated_at",
@@ -147,15 +106,7 @@ class D1AccountRepository(AccountRepository):
             return None
         row = rows[0]
         user = self._user(row)
-        legacy_rows = (
-            self.client.execute(
-                "SELECT * FROM legacy_credentials WHERE user_id=? AND login_alias_key=? AND is_active=1",
-                [row["id"], alias_key],
-            ).get("rows")
-            or []
-        )
-        legacy = [type("LegacyDTO", (), r)() for r in legacy_rows]
-        return user, legacy
+        return user
 
     def get_user(self, user_id):
         rows = (
@@ -193,19 +144,6 @@ class D1AccountRepository(AccountRepository):
             ],
         )
 
-    def update_profile(self, user_id, display_name, *, ip):
-        now = datetime.now().isoformat(sep=" ")
-        results = self.client.batch(
-            [
-                Statement(
-                    "UPDATE users SET display_name=?,updated_at=? WHERE id=?",
-                    [display_name, now, user_id],
-                ),
-                self._audit("account.profile_updated", user_id, ip, now),
-            ]
-        )
-        return bool(results and int(results[0].get("meta", {}).get("changes", 0)) == 1)
-
     def change_password(self, user_id, password_hash, session_values, *, ip):
         now = datetime.now().isoformat(sep=" ")
         columns = [
@@ -226,7 +164,6 @@ class D1AccountRepository(AccountRepository):
                     "UPDATE users SET password_hash=?,must_change_password=0,updated_at=? WHERE id=?",
                     [password_hash, now, user_id],
                 ),
-                Statement("DELETE FROM legacy_credentials WHERE user_id=?", [user_id]),
                 Statement(
                     "UPDATE web_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
                     [now, user_id],
@@ -283,34 +220,6 @@ class D1AccountRepository(AccountRepository):
                     setattr(alias, key, value)
             aliases.append(alias)
         return memberships, aliases
-
-    def update_avatar(self, user_id, *, avatar_file, action, ip):
-        if action not in {"account.avatar_updated", "account.avatar_deleted"}:
-            raise ValueError("invalid avatar audit action")
-        now = datetime.now().isoformat(sep=" ")
-        results = self.client.batch(
-            [
-                Statement(
-                    "UPDATE users SET avatar_file=?,avatar_updated_at=?,updated_at=? WHERE id=?",
-                    [avatar_file, now, now, user_id],
-                ),
-                self._audit(action, user_id, ip, now),
-            ]
-        )
-        return bool(results and int(results[0].get("meta", {}).get("changes", 0)) == 1)
-
-    def update_avatar_color(self, user_id, color, *, ip):
-        now = datetime.now().isoformat(sep=" ")
-        results = self.client.batch(
-            [
-                Statement(
-                    "UPDATE users SET avatar_color=?,avatar_updated_at=?,updated_at=? WHERE id=?",
-                    [color, now, now, user_id],
-                ),
-                self._audit("account.avatar_color_updated", user_id, ip, now),
-            ]
-        )
-        return bool(results and int(results[0].get("meta", {}).get("changes", 0)) == 1)
 
     def find_by_sub(self, subject):
         rows = (
@@ -414,7 +323,6 @@ class D1AccountRepository(AccountRepository):
                     "UPDATE users SET password_hash=?,must_change_password=1,updated_at=? WHERE id=?",
                     [password_hash, now, user_id],
                 ),
-                Statement("DELETE FROM legacy_credentials WHERE user_id=?", [user_id]),
                 Statement(
                     "UPDATE web_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
                     [now, user_id],
@@ -430,66 +338,6 @@ class D1AccountRepository(AccountRepository):
             ]
         )
         return bool(results and int(results[0].get("meta", {}).get("changes", 0)) == 1)
-
-    def register(self, values, session_values, *, ip):
-        now = datetime.now().isoformat(sep=" ")
-        values = {
-            "id": secrets.randbelow(2**62 - 1) + 1,
-            "sub": str(uuid.uuid4()),
-            "avatar_color": "#6366f1",
-            "is_active": 1,
-            "is_system_admin": 0,
-            "must_change_password": 0,
-            **values,
-        }
-        uid = values["id"]
-        cols = list(values) + ["created_at", "updated_at"]
-        params = [self._scalar(values[c]) for c in values] + [now, now]
-        user_insert = Statement(
-            f"INSERT INTO users ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)}) "
-            "ON CONFLICT(username_key) DO NOTHING",
-            params,
-        )
-        statements = [
-            user_insert,
-            Statement(
-                "INSERT INTO login_aliases (user_id,alias,alias_key,source,created_at,updated_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=?)",
-                [uid, values["username"], values["username_key"], "central", now, now, uid],
-            ),
-            Statement(
-                "INSERT INTO rate_limit_events (action,subject,succeeded,created_at) SELECT ?,?,1,? WHERE EXISTS (SELECT 1 FROM users WHERE id=?)",
-                ["register", ip, now, uid],
-            ),
-            Statement(
-                "INSERT INTO audit_logs (target_user_id,action,ip_address,details_json,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE id=?)",
-                [uid, "auth.register", ip, "{}", now, uid],
-            ),
-        ]
-        sc = [
-            "sid",
-            "token_hash",
-            "user_id",
-            "csrf_token",
-            "auth_time",
-            "created_at",
-            "last_seen_at",
-            "idle_expires_at",
-            "absolute_expires_at",
-        ]
-        session_params = [
-            self._scalar(session_values.get(c)) if c != "user_id" else uid for c in sc
-        ]
-        statements.append(
-            Statement(
-                f"INSERT INTO web_sessions ({','.join(sc)}) SELECT {','.join('?' for _ in sc)} WHERE EXISTS (SELECT 1 FROM users WHERE id=?)",
-                [*session_params, uid],
-            )
-        )
-        results = self.client.batch(statements)
-        if not results or int(results[0].get("meta", {}).get("changes", 0)) != 1:
-            raise AccountConflictError("用户名已存在。")
-        return self._user(values), session_values
-
 
 def account_repository():
     from flask import current_app

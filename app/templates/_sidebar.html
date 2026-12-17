@@ -1,0 +1,14 @@
+<aside class="rail">
+{% macro link(url,label,active) %}<a href="{{url}}" {% if active %}aria-current="page"{% endif %}>{{t(label)}}</a>{% endmacro %}
+<nav aria-label="{{ t('账号管理') }}"><strong>{{ t('账号管理') }}</strong>
+{% for key,title in [('users','用户列表'),('new','创建账号'),('reviews','昵称审核'),('applications','应用管理')] %}
+{{ link(url_for('web.admin',view=key),title,view==key or (key=='reviews' and view=='history')) }}
+{% endfor %}</nav>
+<nav aria-label="{{ t('审计中心') }}"><strong>{{t('审计中心')}}</strong>
+{% for key,title in [('overview','数据概览'),('access','访问记录'),('security','登录与安全'),('member','用户操作'),('admin','管理员操作'),('device','设备与 IP')] %}
+{{link(url_for('traffic.page',category=key),title,request.endpoint=='traffic.page' and request.args.get('category','overview')==key)}}
+{% endfor %}
+{{link(url_for('web.admin_audit'),'账号审计详情',request.endpoint=='web.admin_audit')}}</nav>
+<nav aria-label="{{t('系统管理')}}"><strong>{{t('系统管理')}}</strong>
+{{link(url_for('web.admin_backchannel'),'退出通知',request.endpoint=='web.admin_backchannel')}}</nav>
+</aside>

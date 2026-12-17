@@ -17,7 +17,7 @@
 2. 浏览器跳转 `/oauth/authorize`，请求 `openid profile`。
 3. 回调必须先比较 `state`，再用 verifier 和 HTTP Basic 客户端认证兑换 Token。
 4. 根据 Discovery/JWKS 验证 ID Token 的签名、`iss`、`aud`、`exp` 和 `nonce`。
-5. 使用不可变 `sub` 查找或即时创建本地用户；只在创建时复制用户名与显示名称。
+5. 使用不可变 `sub` 查找或即时创建本地用户；每次登录及已登录用户的账号状态校验都按 Accounts 返回值刷新 username 与 nickname。
 6. 创建网站自己的不透明 HttpOnly 会话，保存中央 `sub` 和 `sid`。
 
 不能把中央用户名作为业务数据外键，也不能从中央 Token 推导网站管理员权限。

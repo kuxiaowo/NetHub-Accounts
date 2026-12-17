@@ -5,7 +5,6 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .analytics import default_database_path
 from .analytics_routes import traffic
-from .avatar_gateway import AvatarGatewayClient
 from .backchannel import start_worker
 from .client_info import client_info
 from .config import Settings
@@ -46,21 +45,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         OAUTH2_REFRESH_TOKEN_GENERATOR=False,
         OAUTH2_TOKEN_EXPIRES_IN={"authorization_code": settings.token_expires_seconds},
         OAUTH_TOKEN_EXPIRES_SECONDS=settings.token_expires_seconds,
-        REGISTRATION_ENABLED=settings.registration_enabled,
-        REGISTRATION_MODE=settings.registration_mode,
         SESSION_IDLE_SECONDS=settings.session_idle_seconds,
         SESSION_ABSOLUTE_SECONDS=settings.session_absolute_seconds,
         LOGIN_LIMIT_PER_15_MINUTES=settings.login_limit_per_15_minutes,
-        REGISTER_LIMIT_PER_DAY=settings.register_limit_per_day,
-        AVATAR_UPLOAD_DIR=settings.avatar_upload_dir,
-        AVATAR_UPLOAD_MAX_BYTES=settings.avatar_upload_max_bytes,
-        AVATAR_SIZE_PX=settings.avatar_size_px,
-        AVATAR_MAX_STORED_BYTES=settings.avatar_max_stored_bytes,
-        AVATAR_WEBP_QUALITY=settings.avatar_webp_quality,
-        AVATAR_STORAGE_BACKEND=settings.avatar_storage_backend,
-        AVATAR_R2_GATEWAY_URL=settings.avatar_r2_gateway_url,
-        AVATAR_R2_HMAC_SECRET=settings.avatar_r2_hmac_secret,
-        AVATAR_R2_TIMEOUT=settings.avatar_r2_timeout,
         BACKCHANNEL_TIMEOUT_SECONDS=3,
         BACKCHANNEL_POLL_SECONDS=30,
         BACKCHANNEL_WORKER_ENABLED=True,
@@ -75,13 +62,6 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.config.update(test_config)
 
     init_i18n(app)
-
-    if app.config["AVATAR_STORAGE_BACKEND"] == "r2":
-        app.extensions["avatar_gateway_client"] = AvatarGatewayClient(
-            app.config["AVATAR_R2_GATEWAY_URL"],
-            app.config["AVATAR_R2_HMAC_SECRET"],
-            timeout=app.config["AVATAR_R2_TIMEOUT"],
-        )
 
     if app.config.get("ACCOUNTS_DATABASE_BACKEND") == "d1":
         # Flask-SQLAlchemy remains registered because Authlib and the model
@@ -127,6 +107,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         user = getattr(g, "current_user", None)
         if user is not None and getattr(user, "sub", None):
             response.headers["X-Nethub-User-Sub"] = user.sub
+        from flask import request
+        if request.endpoint and request.method in {"POST","PATCH","DELETE","PUT"}:
+            response.headers["X-Nethub-Operation"] = getattr(g, "audit_action", request.endpoint)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")

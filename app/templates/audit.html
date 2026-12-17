@@ -1,5 +1,30 @@
-{% extends "base.html" %}{% block title %}{{ t("审计日志 · NetHub Accounts") }}{% endblock %}{% block content %}
-<div class="page-heading"><div><p class="eyebrow">AUDIT</p><h1>{{ t("审计日志") }}</h1></div><a class="button secondary" href="{{ url_for('web.admin') }}">{{ t("返回") }}</a></div>
-<section class="panel table-wrap"><table><thead><tr><th>{{ t("时间") }}</th><th>{{ t("动作") }}</th><th>{{ t("操作者") }}</th><th>{{ t("目标") }}</th><th>IP</th></tr></thead><tbody>{% for log in logs %}<tr><td>{{ log.created_at }}</td><td class="mono">{{ log.action }}</td><td>{{ log.actor_user_id or "-" }}</td><td>{{ log.target_user_id or "-" }}</td><td>{{ log.ip_address }}</td></tr>{% else %}<tr><td colspan="5">{{ t("暂无记录。") }}</td></tr>{% endfor %}</tbody></table></section>
+{% extends "base.html" %}
+{% block title %}{{ t("账号审计详情") }} · NetHub Accounts{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>{{ t("账号审计详情") }}</h1>
+  <form method="get" class="form-grid">
+    <label>{{ t("用户名") }}<input name="username" value="{{ username }}" maxlength="32"></label>
+    <label>{{ t("操作名称") }}<input name="action" value="{{ action }}" placeholder="admin.nickname" maxlength="120"></label>
+    <button class="button">{{ t("查询") }}</button>
+    <a class="button secondary" href="{{ url_for('web.admin_audit') }}">{{ t("重置") }}</a>
+  </form>
+  <div class="table-wrap"><table>
+    <thead><tr>{% for title in ["时间","动作","操作者","目标","IP"] %}<th>{{ t(title) }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for log in logs %}<tr>
+      <td>{{ log.created_at|beijing_time }}</td>
+      <td class="mono">{{ log.action }}{% if log.details %}<details><summary>{{ t("详情") }}</summary>
+        {% for key,value in log.details.items() %}<div>{{ key }} · {{ value }}</div>{% endfor %}</details>{% endif %}</td>
+      {% for uid in (log.actor_user_id,log.target_user_id) %}
+      <td>{{ names.get(uid, "—") }}{% if uid %} <small class="muted">#{{ uid }}</small>{% endif %}</td>
+      {% endfor %}
+      <td>{{ mask_ip(log.ip_address) if log.ip_address else "—" }}</td>
+    </tr>{% else %}<tr><td colspan="5">{{ t("暂无记录。") }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <nav class="actions">
+    {% if page > 1 %}<a href="{{url_for('web.admin_audit',page=page-1,action=action,username=username)}}">{{t("上一页")}}</a>{% endif %}
+    <span>{{ page }}</span>
+    {% if more %}<a href="{{url_for('web.admin_audit',page=page+1,action=action,username=username)}}">{{t("下一页")}}</a>{% endif %}
+  </nav>
+</section>
 {% endblock %}
-

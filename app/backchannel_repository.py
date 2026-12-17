@@ -44,13 +44,14 @@ class BackchannelRepository:
     def pending(self, now: datetime, limit: int) -> list[tuple[Job, Client | None, Subject | None]]:
         raise NotImplementedError
 
-    def mark_processing(self, job: Job) -> bool:
+    def mark_processing(self, job: Job, now: datetime, lease_until: datetime) -> bool:
+        """Reserve a due job; next_attempt_at is also its lease deadline while processing."""
         raise NotImplementedError
 
-    def mark_failed(self, job: Job, error: str, next_attempt: datetime) -> bool:
+    def mark_failed(self, job: Job, lease_until: datetime, error: str, next_attempt: datetime) -> bool:
         raise NotImplementedError
 
-    def mark_delivered(self, job: Job, delivered_at: datetime) -> bool:
+    def mark_delivered(self, job: Job, lease_until: datetime, delivered_at: datetime) -> bool:
         raise NotImplementedError
 
 
@@ -75,7 +76,7 @@ class SQLiteBackchannelRepository(BackchannelRepository):
         jobs = db.session.scalars(
             select(BackchannelJob)
             .where(
-                BackchannelJob.status.in_(["pending", "failed"]),
+                BackchannelJob.status.in_(["pending", "failed", "processing"]),
                 BackchannelJob.next_attempt_at <= now,
             )
             .order_by(BackchannelJob.id)
@@ -90,22 +91,30 @@ class SQLiteBackchannelRepository(BackchannelRepository):
             result.append((item, client, user))
         return result
 
-    def mark_processing(self, job):
+    def mark_processing(self, job, now, lease_until):
         changed = (
             db.session.query(BackchannelJob)
             .filter(
                 BackchannelJob.id == job.id,
-                BackchannelJob.status.in_(["pending", "failed"]),
+                BackchannelJob.status.in_(["pending", "failed", "processing"]),
+                BackchannelJob.next_attempt_at <= now,
             )
-            .update({BackchannelJob.status: "processing"}, synchronize_session=False)
+            .update(
+                {BackchannelJob.status: "processing", BackchannelJob.next_attempt_at: lease_until},
+                synchronize_session=False,
+            )
         )
         db.session.commit()
         return bool(changed)
 
-    def mark_failed(self, job, error, next_attempt):
+    def mark_failed(self, job, lease_until, error, next_attempt):
         changed = (
             db.session.query(BackchannelJob)
-            .filter(BackchannelJob.id == job.id, BackchannelJob.status == "processing")
+            .filter(
+                BackchannelJob.id == job.id,
+                BackchannelJob.status == "processing",
+                BackchannelJob.next_attempt_at == lease_until,
+            )
             .update(
                 {
                     BackchannelJob.status: "failed",
@@ -119,10 +128,14 @@ class SQLiteBackchannelRepository(BackchannelRepository):
         db.session.commit()
         return bool(changed)
 
-    def mark_delivered(self, job, delivered_at):
+    def mark_delivered(self, job, lease_until, delivered_at):
         changed = (
             db.session.query(BackchannelJob)
-            .filter(BackchannelJob.id == job.id, BackchannelJob.status == "processing")
+            .filter(
+                BackchannelJob.id == job.id,
+                BackchannelJob.status == "processing",
+                BackchannelJob.next_attempt_at == lease_until,
+            )
             .update(
                 {
                     BackchannelJob.status: "delivered",
@@ -173,8 +186,8 @@ class D1BackchannelRepository(BackchannelRepository):
     def pending(self, now, limit):
         rows = self.client.execute(
             "SELECT id,user_id,client_id,sid,reason,status,attempts,last_error,next_attempt_at,delivered_at "
-            "FROM backchannel_jobs WHERE status IN (?,?) AND next_attempt_at <= ? ORDER BY id LIMIT ?",
-            ("pending", "failed", now.isoformat(sep=" "), limit),
+            "FROM backchannel_jobs WHERE status IN ('pending','failed','processing') AND next_attempt_at <= ? ORDER BY id LIMIT ?",
+            (now.isoformat(sep=" "), limit),
         ).get("rows", [])
         out = []
         for row in rows:
@@ -194,22 +207,25 @@ class D1BackchannelRepository(BackchannelRepository):
     def _update(self, sql, params):
         return int(self.client.execute(sql, params).get("meta", {}).get("changes", 0)) > 0
 
-    def mark_processing(self, job):
+    def mark_processing(self, job, now, lease_until):
         return self._update(
-            "UPDATE backchannel_jobs SET status=? WHERE id=? AND status IN (?,?)",
-            ("processing", job.id, "pending", "failed"),
+            "UPDATE backchannel_jobs SET status='processing',next_attempt_at=? WHERE id=? "
+            "AND status IN ('pending','failed','processing') AND next_attempt_at<=?",
+            (lease_until.isoformat(sep=" "), job.id, now.isoformat(sep=" ")),
         )
 
-    def mark_failed(self, job, error, next_attempt):
+    def mark_failed(self, job, lease_until, error, next_attempt):
         return self._update(
-            "UPDATE backchannel_jobs SET status=?,attempts=attempts+1,last_error=?,next_attempt_at=? WHERE id=? AND status=?",
-            ("failed", error[:500], next_attempt.isoformat(sep=" "), job.id, "processing"),
+            "UPDATE backchannel_jobs SET status='failed',attempts=attempts+1,last_error=?,next_attempt_at=? "
+            "WHERE id=? AND status='processing' AND next_attempt_at=?",
+            (error[:500], next_attempt.isoformat(sep=" "), job.id, lease_until.isoformat(sep=" ")),
         )
 
-    def mark_delivered(self, job, delivered_at):
+    def mark_delivered(self, job, lease_until, delivered_at):
         return self._update(
-            "UPDATE backchannel_jobs SET status=?,attempts=attempts+1,last_error=?,delivered_at=? WHERE id=? AND status=?",
-            ("delivered", "", delivered_at.isoformat(sep=" "), job.id, "processing"),
+            "UPDATE backchannel_jobs SET status='delivered',attempts=attempts+1,last_error='',delivered_at=? "
+            "WHERE id=? AND status='processing' AND next_attempt_at=?",
+            (delivered_at.isoformat(sep=" "), job.id, lease_until.isoformat(sep=" ")),
         )
 
 

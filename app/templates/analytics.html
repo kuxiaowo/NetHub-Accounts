@@ -2,14 +2,17 @@
 {% block title %}{{ t("访问分析 · NetHub Accounts") }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}">{% endblock %}
 {% block content %}
-<div class="analytics-shell">
+<div class="analytics-shell" data-section="{{'events' if category not in ('overview','device') else 'overview'}}">
   <div class="analytics-heading">
-    <div><p class="eyebrow">OBSERVABILITY / CADDY</p><h1>{{ t("访问分析") }}</h1><p>{{ t("五个网站的访问、性能与异常，统一从 Caddy 日志整理。") }}</p></div>
-    <div class="analytics-actions"><a class="button secondary" href="{{ url_for('web.admin') }}">{{ t("返回管理") }}</a><a class="button secondary" id="export-link" href="{{ url_for('traffic.export_csv') }}">{{ t("导出 CSV") }}</a></div>
+    <div><p class="eyebrow">NETHUB / {{t("审计中心")}}</p><h1>{{ t(heading) }}</h1><p>{{ t("五个网站的访问、性能与异常，统一从 Caddy 日志整理。") }}</p></div>
+    <div class="analytics-actions"><button id="reveal-ip" type="button" class="plain-action">{{ t("显示完整 IP") }}</button><a class="button secondary" href="{{ url_for('web.admin') }}">{{ t("返回管理") }}</a><a class="button secondary" id="export-link" href="{{ url_for('traffic.export_csv') }}">{{ t("导出 CSV") }}</a></div>
   </div>
   <form id="analytics-filter" class="analytics-filter">
+    <input type="hidden" name="category" value="{{category}}">
+    <label>{{t("操作")}}<input name="operation" placeholder="{{ t('操作名称') }}"></label>
     <label>{{ t("网站") }}<select name="site"><option value="all">{{ t("所有网站") }}</option><option value="accounts">Accounts</option><option value="wiki">Campus Wiki</option><option value="todo">Todo</option><option value="cas">Codex CAS</option><option value="techx">TechX</option></select></label>
     <label>{{ t("时间") }}<select name="range"><option value="today">{{ t("今天") }}</option><option value="7d" selected>{{ t("最近 7 天") }}</option><option value="30d">{{ t("最近 30 天") }}</option><option value="custom">{{ t("自定义") }}</option></select></label>
+    <details class="extra-filters"><summary>{{ t("更多筛选") }}</summary><div class="filter-fields">
     <label>{{ t("开始") }}<input type="datetime-local" name="from"></label>
     <label>{{ t("结束") }}<input type="datetime-local" name="to"></label>
     <label>{{ t("用户 sub") }}<input name="userSub" placeholder="{{ t("按用户筛选") }}"></label>
@@ -21,6 +24,7 @@
     <label>User-Agent<input name="userAgent" placeholder="{{ t("精确匹配") }}"></label>
     <label>{{ t("浏览器标识") }}<input name="browserId" placeholder="{{ t("随机标识，仅作关联线索") }}"></label>
     <label class="check"><input type="checkbox" name="all" value="1"> {{ t("显示全部请求") }}</label>
+    </div></details>
     <button class="button" type="submit">{{ t("查询") }}</button>
   </form>
   <p id="analytics-message" class="analytics-message" role="status">{{ t("正在读取索引…") }}</p>
@@ -32,14 +36,14 @@
       <section class="analytics-card"><h2>{{ t("状态码") }}</h2><div id="status-list"></div></section>
       <section class="analytics-card"><h2>{{ t("热门路径") }}</h2><div id="path-list"></div></section>
       <section class="analytics-card"><h2>{{ t("用户") }}</h2><div id="user-list"></div></section>
-      <section class="analytics-card"><div class="card-heading"><h2>IP</h2><button id="reveal-ip" type="button" class="plain-action">{{ t("显示完整 IP") }}</button></div><div id="ip-list"></div></section>
+      <section class="analytics-card"><div class="card-heading"><h2>IP</h2></div><div id="ip-list"></div></section>
       <section class="analytics-card"><h2>{{ t("国家或地区") }}</h2><div id="country-list"></div></section>
       <section class="analytics-card"><h2>{{ t("来源") }}</h2><div id="referer-list"></div></section>
       <section class="analytics-card"><h2>User-Agent</h2><div id="agent-list"></div></section>
       <section class="analytics-card wide"><h2>{{ t("慢请求") }}</h2><div class="table-wrap"><table><thead><tr><th>{{ t("网站") }}</th><th>{{ t("路径") }}</th><th>{{ t("状态") }}</th><th>{{ t("耗时") }}</th></tr></thead><tbody id="slow-table"></tbody></table></div></section>
     </div>
-    <section class="analytics-card event-card"><div class="card-heading"><div><h2>{{ t("请求时间线") }}</h2><p>{{ t("点击用户或 IP，可查看该对象的请求。客户端快照请勾选“显示全部请求”；所有客户端值均为自报信息。") }}</p></div><span id="event-count"></span></div><div class="table-wrap"><table><thead><tr><th>{{ t("时间") }}</th><th>{{ t("网站") }}</th><th>{{ t("用户") }}</th><th>IP</th><th>{{ t("请求") }}</th><th>{{ t("状态") }}</th><th>{{ t("耗时") }}</th><th>Ray ID</th><th>{{ t("客户端信息") }}</th></tr></thead><tbody id="event-table"></tbody></table></div><div class="pagination"><button id="prev-page" type="button" class="button secondary">{{ t("上一页") }}</button><span id="page-label"></span><button id="next-page" type="button" class="button secondary">{{ t("下一页") }}</button></div></section>
+    <section class="analytics-card event-card"><div class="card-heading"><div><h2>{{ t("请求时间线") }}</h2><p>{{ t("客户端信息由浏览器提供，仅作关联线索。") }}</p></div><span id="event-count"></span></div><div class="table-wrap"><table><thead><tr><th>{{ t("时间") }}</th><th>{{ t("网站") }}</th><th>{{ t("用户") }}</th><th>IP</th><th>{{ t("请求") }}</th><th>{{ t("状态") }}</th><th>{{ t("耗时") }}</th><th>Ray ID</th><th>{{ t("客户端信息") }}</th></tr></thead><tbody id="event-table"></tbody></table></div><div class="pagination"><button id="prev-page" type="button" class="button secondary">{{ t("上一页") }}</button><span id="page-label"></span><button id="next-page" type="button" class="button secondary">{{ t("下一页") }}</button></div></section>
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='analytics.js', v='i18n1') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='analytics.js', v='audit2') }}" defer></script>{% endblock %}

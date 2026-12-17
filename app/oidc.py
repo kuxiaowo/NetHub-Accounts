@@ -108,7 +108,7 @@ class AuthorizationCodeGrantImpl(AuthorizationCodeGrant):
 
     def authenticate_user(self, authorization_code):
         user = oauth_repository().get_user(authorization_code.user_id)
-        return user if user and user.is_active and not user.merged_into_user_id else None
+        return user if user and user.is_active else None
 
 
 class OpenIDCodeImpl(OpenIDCode):
@@ -136,7 +136,7 @@ class OpenIDCodeImpl(OpenIDCode):
         return UserInfo(
             sub=user.sub,
             preferred_username=user.username,
-            name=user.display_name,
+            name=user.nickname,
             picture=avatar_url(user),
         )
 
@@ -208,7 +208,7 @@ def userinfo_payload() -> dict:
     return {
         "sub": token.user.sub,
         "preferred_username": token.user.username,
-        "name": token.user.display_name,
+        "name": token.user.nickname,
         "picture": avatar_url(token.user),
     }
 

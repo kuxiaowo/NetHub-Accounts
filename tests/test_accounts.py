@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import timedelta
 from html import unescape
 from urllib.parse import parse_qs, urlsplit
 
@@ -15,36 +14,8 @@ from app.models import (
     OAuth2Client,
     User,
     WebSession,
-    utc_now,
 )
-from app.security import PASSWORD_HASH
 from tests.conftest import client_secret_hash, create_user, csrf_from
-
-
-def register(client, username="Alice", password="password-123"):
-    from app.governance import create_invitation
-
-    with client.application.app_context():
-        inviter = create_user("inviter-" + __import__("secrets").token_hex(6))
-        inviter.email = inviter.username + "@example.test"
-        inviter.email_verified_at = utc_now() - timedelta(days=4)
-        inviter.first_email_verified_at = inviter.email_verified_at
-        db.session.commit()
-        _, invitation = create_invitation(inviter.id)
-    page = client.get("/register")
-    return client.post(
-        "/register",
-        data={
-            "csrf_token": csrf_from(page),
-            "username": username,
-            "display_name": "Alice Example",
-            "email": __import__("secrets").token_hex(8) + "@example.test",
-            "invite": invitation,
-            "password": password,
-            "confirm_password": password,
-            "accept_terms": "yes",
-        },
-    )
 
 
 def login(client, username="alice", password="password-123", next_url="/"):
@@ -83,17 +54,6 @@ def oauth_client(client_id: str) -> OAuth2Client:
     return item
 
 
-def test_registration_normalizes_username_and_uses_argon2(app, client):
-    response = register(client, "Ａlice")
-    assert response.status_code == 302
-    with app.app_context():
-        user = db.session.scalar(select(User).where(User.username_key == "alice"))
-        assert user.username == "Alice"
-        assert user.username_key == "alice"
-        assert PASSWORD_HASH.verify("password-123", user.password_hash)
-        assert db.session.scalar(select(AuditLog).where(AuditLog.action == "auth.register"))
-
-
 def test_health(client):
     assert client.get("/health").get_json() == {"status": "ok"}
 
@@ -124,25 +84,6 @@ def test_home_uses_named_app_previews(app, client):
     assert response.text.find(">TodoList<") < response.text.find(">TechX")
     assert response.text.find(">TechX") < response.text.find(">Campus Wiki<")
     assert response.text.find(">Campus Wiki<") < response.text.find(">Codex")
-
-
-def test_registration_is_case_insensitive(app, client):
-    assert register(client, "Alice").status_code == 302
-    other = app.test_client()
-    response = register(other, "alice")
-    assert response.status_code == 409
-
-
-def test_registration_rate_limit_is_persistent_per_ip(app, client):
-    app.config["REGISTER_LIMIT_PER_DAY"] = 1
-    assert register(client, "Alice").status_code == 302
-    second_browser = app.test_client()
-    assert register(second_browser, "Bob").status_code == 429
-
-
-def test_registration_can_be_disabled(app, client):
-    app.config["REGISTRATION_ENABLED"] = False
-    assert client.get("/register").status_code == 403
 
 
 def test_login_rejects_external_next_url(app, client):
@@ -194,71 +135,6 @@ def test_admin_reset_forces_password_change_and_revokes_sessions(app, client):
     assert login(fresh_browser, "target", "new-password-456").status_code == 302
 
 
-def test_admin_can_merge_accounts_and_preserve_memberships(app, client):
-    with app.app_context():
-        create_user("admin", admin=True)
-        source = create_user("old-name", "source-password")
-        target = create_user("new-name", "target-password")
-        source_id = source.id
-        target_id = target.id
-        now = utc_now()
-        db.session.add_all(
-            [
-                oauth_client("todo"),
-                oauth_client("techx"),
-                AppMembership(
-                    user_id=source.id,
-                    client_id="todo",
-                    first_authorized_at=now - timedelta(days=10),
-                    last_authorized_at=now - timedelta(days=1),
-                ),
-                AppMembership(
-                    user_id=target.id,
-                    client_id="todo",
-                    first_authorized_at=now - timedelta(days=5),
-                    last_authorized_at=now,
-                ),
-                AppMembership(user_id=source.id, client_id="techx"),
-            ]
-        )
-        db.session.commit()
-
-    assert login(client, "admin").status_code == 302
-    page = client.get("/admin")
-    response = client.post(
-        "/admin/users/merge",
-        data={
-            "csrf_token": csrf_from(page),
-            "source_user_id": source_id,
-            "target_user_id": target_id,
-        },
-    )
-    assert response.status_code == 302
-    with app.app_context():
-        source = db.session.get(User, source_id)
-        assert source.is_active is False
-        assert source.merged_into_user_id == target_id
-        alias = db.session.scalar(select(LoginAlias).where(LoginAlias.alias_key == "old-name"))
-        assert alias.user_id == target_id
-        memberships = db.session.scalars(
-            select(AppMembership).where(AppMembership.user_id == target_id)
-        ).all()
-        assert {item.client_id for item in memberships} == {"todo", "techx"}
-        todo = next(item for item in memberships if item.client_id == "todo")
-        assert todo.first_authorized_at == now - timedelta(days=10)
-        assert todo.last_authorized_at == now
-        jobs = db.session.scalars(
-            select(BackchannelJob).where(BackchannelJob.user_id == source_id)
-        ).all()
-        assert {job.client_id for job in jobs} == {"todo", "techx"}
-        assert all(job.reason == "account_merged" for job in jobs)
-        assert db.session.scalar(select(AuditLog).where(AuditLog.action == "admin.users_merged"))
-
-    merged_browser = app.test_client()
-    assert login(merged_browser, "old-name", "source-password").status_code == 401
-    assert login(merged_browser, "old-name", "target-password").status_code == 302
-
-
 def test_admin_can_ban_restore_and_legacy_creation_is_closed(app, client):
     with app.app_context():
         create_user("admin", admin=True)
@@ -286,7 +162,7 @@ def test_admin_users_are_paginated_and_memberships_are_batch_loaded(app, client)
             user = User(
                 username=f"user-{index:03d}",
                 username_key=f"user-{index:03d}",
-                display_name=f"User {index:03d}",
+                nickname=f"User {index:03d}",
                 is_active=True,
             )
             db.session.add(user)
@@ -337,9 +213,9 @@ def test_user_search_and_password_edit_keep_the_selected_page(app, client):
     with app.app_context():
         create_user("admin", admin=True)
         first = create_user("demo_one")
-        first.display_name = "测试成员甲"
+        first.nickname = "测试成员甲"
         second = create_user("demo_two")
-        second.display_name = "测试成员乙"
+        second.nickname = "测试成员乙"
         second.email = "person%_two@example.test"
         db.session.commit()
         user_id = second.id
@@ -456,20 +332,6 @@ def test_admin_delete_requires_an_inactive_account_without_pending_logout(app, c
     with app.app_context():
         assert db.session.get(User, active_id) is not None
         assert db.session.get(User, inactive_id) is not None
-
-
-def test_csrf_is_required(client):
-    response = client.post(
-        "/register",
-        data={
-            "username": "alice",
-            "display_name": "Alice",
-            "password": "password-123",
-            "confirm_password": "password-123",
-            "accept_terms": "yes",
-        },
-    )
-    assert response.status_code == 400
 
 
 def test_login_rate_limit_counts_failures_only(app, client):

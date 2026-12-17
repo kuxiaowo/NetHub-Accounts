@@ -1,4 +1,4 @@
-"""Central invitation, verified-email and account restriction policy (SQLite)."""
+"""Central verified-email and account restriction policy (SQLite)."""
 
 from __future__ import annotations
 
@@ -30,19 +30,17 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from .backchannel import queue_logout
-from .community_features import community_features, invite_registration_enabled
 from .extensions import db
 from .models import (
     AppMembership,
     AuditLog,
     EmailJob,
     EmailVerification,
-    Invitation,
     OAuth2Client,
     User,
     utc_now,
 )
-from .routes import admin_required, login_required, render_account_page, require_csrf
+from .routes import admin_required, login_required, require_csrf
 from .security import (
     audit,
     client_ip,
@@ -78,15 +76,7 @@ def cleanup_records():
         db.session.execute(
             delete(EmailVerification).where(EmailVerification.expires_at < now - timedelta(days=30))
         )
-        db.session.execute(
-            delete(Invitation).where(Invitation.detached_at < now - timedelta(days=180))
-        )
-        penalties = [
-            "admin.ban",
-            "admin.unban",
-            "admin.suspend_invitation",
-            "admin.restore_invitation",
-        ]
+        penalties = ["admin.ban", "admin.unban"]
         db.session.execute(
             delete(AuditLog).where(
                 AuditLog.action.in_(penalties), AuditLog.created_at < now - timedelta(days=365)
@@ -112,63 +102,6 @@ def normalize_email(value: str) -> str:
     if len(email) > 254 or not re.fullmatch(r"[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+", email):
         raise ValueError("请输入有效邮箱地址")
     return email
-
-
-def invitation_blocker(user: User, now=None) -> str:
-    if not invite_registration_enabled():
-        return "邀请功能已暂停"
-    now = now or utc_now()
-    if not user.is_active or user.merged_into_user_id:
-        return "账号已封禁或停用"
-    if user.invitation_suspended and (
-        user.invitation_suspended_until is None or user.invitation_suspended_until > now
-    ):
-        return "邀请权限已暂停"
-    if not user.email_verified_at or not user.first_email_verified_at:
-        return "请先验证邮箱"
-    unlock = user.first_email_verified_at + timedelta(hours=72)
-    if unlock > now:
-        return "首次邮箱验证满 72 小时后可邀请"
-    return ""
-
-
-def create_invitation(user_id: int) -> tuple[Invitation, str]:
-    now = utc_now()
-    day = (now + timedelta(hours=8)).date().isoformat()
-    with write_lock():
-        user = db.session.get(User, user_id, populate_existing=True)
-        if not user or (reason := invitation_blocker(user, now)):
-            raise ValueError(reason if user else "账号不存在")
-        if db.session.scalar(
-            select(Invitation.id).where(
-                Invitation.inviter_id == user_id, Invitation.issued_day == day
-            )
-        ):
-            raise ValueError("今日邀请额度已使用，明日北京时间 00:00 重置")
-        token = secrets.token_urlsafe(32)
-        item = Invitation(
-            inviter_id=user_id,
-            token_hash=token_digest(token),
-            issued_day=day,
-            created_at=now,
-            expires_at=now + timedelta(days=7),
-        )
-        db.session.add(item)
-        audit("invitation.created", target=user, details={"day": day})
-        db.session.flush()
-        return item, token
-
-
-def redeem_invitation(token: str, invitee: User) -> None:
-    """Caller holds the registration write lock; creation and redemption commit together."""
-    now = utc_now()
-    item = db.session.scalar(select(Invitation).where(Invitation.token_hash == token_digest(token)))
-    if not item or item.revoked_at or item.redeemed_at or item.expires_at <= now:
-        raise ValueError("邀请凭证无效、已使用或已过期")
-    owner = db.session.get(User, item.inviter_id, populate_existing=True)
-    if not owner or invitation_blocker(owner, now):
-        raise ValueError("邀请人的账号或邀请权限不可用")
-    item.invitee_id, item.redeemed_at = invitee.id, now
 
 
 def cipher() -> Fernet:
@@ -255,6 +188,7 @@ def deliver_email_jobs(limit=5):
                 job.payload_encrypted,
                 job.attempts,
             )
+            idempotency_key = f"nethub-email-{verification.token_hash}"
         error = ""
         try:
             link = cipher().decrypt(payload.encode()).decode()
@@ -263,7 +197,7 @@ def deliver_email_jobs(limit=5):
                 timeout=15,
                 headers={
                     "Authorization": "Bearer " + current_app.config["RESEND_API_KEY"],
-                    "Idempotency-Key": f"nethub-email-{job_id}",
+                    "Idempotency-Key": idempotency_key,
                 },
                 json={
                     "from": current_app.config["MAIL_FROM"],
@@ -279,8 +213,14 @@ def deliver_email_jobs(limit=5):
         except Exception:
             error = "mail_delivery_failed"
         with write_lock():
+            # Account deletion can cascade to this job and SQLite can reuse its ID.
             job = db.session.get(EmailJob, job_id, populate_existing=True)
-            if job.status != "sending" or job.attempts != attempt:
+            if (
+                job is None
+                or job.payload_encrypted != payload
+                or job.status != "sending"
+                or job.attempts != attempt
+            ):
                 continue
             job.error_code, job.lease_until = error, None
             job.status = ("failed" if attempt >= 3 else "pending") if error else "sent"
@@ -293,18 +233,11 @@ def restore_expired_bans():
     if current_app.config.get("ACCOUNTS_DATABASE_BACKEND") != "sqlite":
         return
     now = utc_now()
-    if not db.session.scalar(
-        select(User.id).where(User.banned_until.is_not(None), User.banned_until <= now).limit(1)
-    ):
+    expired_ban = (User.banned_until <= now)
+    if not db.session.scalar(select(User.id).where(expired_ban).limit(1)):
         return
     db.session.execute(
-        update(User)
-        .where(
-            User.banned_until.is_not(None),
-            User.banned_until <= now,
-            User.merged_into_user_id.is_(None),
-        )
-        .values(is_active=True, banned_until=None, ban_reason="")
+        update(User).where(expired_ban).values(is_active=True, banned_until=None, ban_reason="")
     )
     db.session.commit()
 
@@ -314,11 +247,7 @@ def account_status():
     auth = request.authorization
     if not auth or auth.type.lower() != "basic":
         abort(401)
-    client = db.session.scalar(
-        select(OAuth2Client).where(
-            OAuth2Client.client_id == auth.username, OAuth2Client.is_active.is_(True)
-        )
-    )
+    client = db.session.scalar(select(OAuth2Client).where(OAuth2Client.client_id == auth.username))
     if not client or not client.check_client_secret(auth.password or ""):
         abort(401)
     if rate_limited("client_status", client.client_id, seconds=60, limit=600):
@@ -333,18 +262,14 @@ def account_status():
     if user is None:
         abort(404)
     return jsonify(
-        active=bool(user.is_active and not user.merged_into_user_id),
+        username=user.username,
+        nickname=user.nickname,
+        active=bool(client.is_active and user.is_active),
         emailVerified=bool(user.email_verified_at),
         firstEmailVerifiedAt=user.first_email_verified_at.isoformat() + "Z"
         if user.first_email_verified_at
         else None,
     )
-
-
-@governance.get("/account/community")
-@login_required
-def community():
-    return redirect(url_for("web.account", _anchor="email"))
 
 
 def personal_governance_details(user: User) -> dict:
@@ -355,99 +280,7 @@ def personal_governance_details(user: User) -> dict:
         .order_by(EmailJob.id.desc())
         .limit(1)
     )
-    details = {"delivery": delivery, "show_invitations": invite_registration_enabled()}
-    if details["show_invitations"]:
-        now = utc_now()
-        details.update(
-            invitations=db.session.scalars(
-                select(Invitation)
-                .where(Invitation.inviter_id == user.id)
-                .order_by(Invitation.id.desc())
-                .limit(30)
-            ).all(),
-            blocker=invitation_blocker(user, now),
-            now=now,
-        )
-    return details
-
-
-@governance.get("/admin/invitations")
-@admin_required
-def invitation_relations():
-    page = max(1, request.args.get("page", 1, type=int))
-    items = db.session.scalars(
-        select(Invitation).order_by(Invitation.id.desc()).limit(30).offset((page - 1) * 30)
-    ).all()
-    ids = {ident for item in items for ident in (item.inviter_id, item.invitee_id) if ident}
-    users = {
-        user.id: user.username for user in db.session.scalars(select(User).where(User.id.in_(ids)))
-    }
-    return render_template(
-        "invitation_relations.html", items=items, names=users, page=page, now=utc_now()
-    )
-
-
-@governance.post("/account/invitations")
-@login_required
-def issue():
-    require_csrf()
-    if not invite_registration_enabled():
-        return redirect(url_for("web.account"))
-    try:
-        item, raw = create_invitation(g.current_user.id)
-    except (ValueError, IntegrityError) as exc:
-        flash(str(exc) if isinstance(exc, ValueError) else "今日额度已使用", "invitations:error")
-        return redirect(url_for("web.account", _anchor="invitations"))
-    return invitation_result(item, raw)
-
-
-@governance.post("/account/invitations/display")
-@login_required
-def display_invitation():
-    """Localize the already-visible invitation without issuing another one."""
-    require_csrf()
-    if not invite_registration_enabled():
-        return redirect(url_for("web.account"))
-    raw = request.form.get("invite", "")
-    item = db.session.scalar(
-        select(Invitation).where(
-            Invitation.inviter_id == g.current_user.id, Invitation.token_hash == token_digest(raw)
-        )
-    )
-    if item is None:
-        abort(404)
-    return invitation_result(item, raw)
-
-
-def invitation_result(item, raw):
-    response = current_app.make_response(
-        render_account_page(
-            issued_invitation={
-                "token": raw,
-                "link": current_app.config["OIDC_ISSUER"] + "/register?invite=" + raw,
-                "expires": item.expires_at,
-            },
-        )
-    )
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
-
-
-@governance.post("/account/invitations/<int:invitation_id>/revoke")
-@login_required
-def revoke(invitation_id):
-    require_csrf()
-    with write_lock():
-        item = db.session.get(Invitation, invitation_id)
-        if not item or item.inviter_id != g.current_user.id:
-            abort(404)
-        if item.redeemed_at:
-            abort(409, "已使用凭证不能撤销")
-        item.revoked_at = item.revoked_at or utc_now()
-        audit("invitation.revoked", target=g.current_user, details={"invitationId": item.id})
-    anchor = "invitations" if invite_registration_enabled() else None
-    return redirect(url_for("web.account", _anchor=anchor))
+    return {"delivery": delivery}
 
 
 @governance.post("/account/email")
@@ -514,10 +347,7 @@ def restrict(user_id):
     require_csrf()
     action = request.form.get("action")
     reason = request.form.get("reason", "").strip()
-    if (
-        action not in {"ban", "unban", "suspend_invitation", "restore_invitation"}
-        or not 1 <= len(reason) <= 500
-    ):
+    if action not in {"ban", "unban"} or not 1 <= len(reason) <= 500:
         abort(422, "请选择操作并填写 1–500 字原因")
     duration = request.form.get("days", "0")
     if duration not in {"0", "1", "7", "30"}:
@@ -525,7 +355,7 @@ def restrict(user_id):
     until = utc_now() + timedelta(days=int(duration)) if int(duration) else None
     with write_lock():
         user = db.session.get(User, user_id, populate_existing=True)
-        if not user or user.merged_into_user_id:
+        if not user:
             abort(404)
         if action == "ban":
             if user.id == g.current_user.id:
@@ -539,35 +369,20 @@ def restrict(user_id):
                 abort(409, "不能封禁最后一位有效管理员")
             user.is_active, user.banned_until, user.ban_reason = False, until, reason
             revoke_user_access(user.id)
-            queue_logout(user, "account_disabled")
+            queued = queue_logout(user, "account_disabled")
+            message = "账号已封禁；全站退出通知已加入队列。" if queued else "账号已封禁。"
         elif action == "unban":
             user.is_active, user.banned_until, user.ban_reason = True, None, ""
-        elif action == "suspend_invitation":
-            user.invitation_suspended, user.invitation_suspended_until = True, until
-        else:
-            user.invitation_suspended, user.invitation_suspended_until = False, None
-        if action in {"ban", "suspend_invitation"}:
-            db.session.execute(
-                update(Invitation)
-                .where(
-                    Invitation.inviter_id == user.id,
-                    Invitation.redeemed_at.is_(None),
-                    Invitation.revoked_at.is_(None),
-                )
-                .values(revoked_at=utc_now())
-            )
+            message = "账号已解封。"
         audit(
             "admin." + action,
             target=user,
             details={"reason": reason, "until": until.isoformat() if until else None},
         )
-    flash("限制已更新；全站退出通知将在后台重试直至成功。", "success")
+    flash(message, "success")
     return redirect(url_for("web.admin"))
 
 
 @governance.get("/policy")
 def policy():
-    features = community_features()
-    return render_template(
-        "community_policy.html", features=features, invite_registration=features["invitations"]
-    )
+    return render_template("community_policy.html")

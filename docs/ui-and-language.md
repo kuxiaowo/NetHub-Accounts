@@ -5,8 +5,8 @@
 ## 语言
 
 - 默认中文。页头的 EN / 中文切换通过 `lang=zh|en` 参数选择语言，服务器以 `nethub-language` cookie 保存一年；浏览器同时记录同名 localStorage 键。
-- `app/i18n.py` 为 Jinja 提供 `t()`；中文原文是键，英文在 `app/translations/en.json`。传给页面的用户姓名、邮箱、邀请凭证、用户内容均保持原样。
-- 页面语言链接保留原始查询参数，包括嵌套的 `next` 与 OAuth 参数。邀请生成结果页通过只读展示操作切换语言，继续显示同一份邀请。
+- `app/i18n.py` 为 Jinja 提供 `t()`；中文原文是键，英文在 `app/translations/en.json`。传给页面的用户名、昵称、邮箱、用户内容均保持原样。
+- 页面语言链接保留原始查询参数，包括嵌套的 `next` 与 OAuth 参数。
 - 动态头像、管理对话框与访问分析使用 `app/static/ui-translations.js`。新增文案时同步两个字典；不要遍历 DOM 替换用户内容。
 - 普通页面错误保留原 HTTP 状态及安全响应头；OAuth、API 与分析数据端点保留原协议响应。
 

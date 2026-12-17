@@ -43,7 +43,6 @@ def main():
             "ACCOUNTS_DATABASE_BACKEND": "sqlite",
             "ACCOUNTS_ISSUER": f"http://127.0.0.1:{args.port}",
             "SESSION_COOKIE_SECURE": "false",
-            "REGISTRATION_ENABLED": "true",
             "RESEND_API_KEY": "",
             "MAIL_FROM": "",
             "TURNSTILE_SITE_KEY": "",
@@ -66,8 +65,6 @@ def main():
             "BACKCHANNEL_WORKER_ENABLED": False,
             "TEMPLATES_AUTO_RELOAD": True,
             "SESSION_COOKIE_SECURE": False,
-            "REGISTRATION_ENABLED": True,
-            "AVATAR_UPLOAD_DIR": directory / "avatars",
             "ACCOUNTS_ANALYTICS_DB": directory / "analytics.sqlite3",
             "RESEND_API_KEY": "",
             "MAIL_FROM": "",
@@ -83,9 +80,10 @@ def main():
             user = User(
                 username=name,
                 username_key=name,
-                display_name="Alex Lin",
+                nickname="Alex Lin",
                 password_hash=hash_password("preview-password"),
                 is_active=True,
+                is_system_admin=verified,
                 email=f"{name}@example.test",
             )
             if verified:
@@ -132,7 +130,7 @@ def main():
         user = db.session.scalar(db.select(User).where(User.username == name))
         _, token = create_web_session(user)
         db.session.commit()
-        response = redirect("/account#email")
+        response = redirect("/admin" if name=="verified" else "/account#email")
         set_session_cookie(response, token)
         return response
 
@@ -140,7 +138,7 @@ def main():
     def phone():
         path = request.args.get("page", "/account#email")
         if path not in {
-            "/", "/login", "/register", "/account",
+            "/", "/login", "/account",
             "/account#email", "/account#invitations", "/account/community",
         }:
             abort(404)

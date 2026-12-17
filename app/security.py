@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import re
@@ -12,13 +11,11 @@ from urllib.parse import urlsplit
 from flask import current_app, g, has_request_context, request, session
 from pwdlib import PasswordHash
 from sqlalchemy import delete, select
-from werkzeug.security import check_password_hash as check_werkzeug_password
 
 from .account_repository import account_repository
 from .extensions import db
 from .models import (
     AuthorizationCode,
-    LegacyCredential,
     OAuth2Token,
     RateLimitEvent,
     User,
@@ -47,17 +44,6 @@ def normalize_username(value: str) -> tuple[str, str]:
     return username, username.casefold()
 
 
-def normalize_imported_alias(value: str) -> tuple[str, str]:
-    alias = unicodedata.normalize("NFKC", value.strip())
-    if (
-        not alias
-        or len(alias) > 64
-        or any(unicodedata.category(ch).startswith("C") for ch in alias)
-    ):
-        raise ValueError("旧用户名为空、过长或包含控制字符")
-    return alias, alias.casefold()
-
-
 def validate_password(password: str) -> None:
     if len(password) < 8 or len(password) > 128:
         raise ValueError("密码长度需要在 8-128 个字符之间")
@@ -68,40 +54,16 @@ def hash_password(password: str) -> str:
     return PASSWORD_HASH.hash(password)
 
 
-def _verify_todo_password(password: str, encoded: str) -> bool:
-    try:
-        algorithm, iterations, salt_text, digest_text = encoded.split("$", 3)
-        if algorithm != "pbkdf2_sha256":
-            return False
-        salt = base64.urlsafe_b64decode(salt_text + "=" * (-len(salt_text) % 4))
-        expected = base64.urlsafe_b64decode(digest_text + "=" * (-len(digest_text) % 4))
-        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, int(iterations))
-        return hmac.compare_digest(actual, expected)
-    except (ValueError, TypeError):
-        return False
-
-
-def verify_legacy_password(credential: LegacyCredential, password: str) -> bool:
-    if credential.algorithm == "todo_pbkdf2_sha256":
-        return _verify_todo_password(password, credential.password_hash)
-    if credential.algorithm == "werkzeug":
-        try:
-            return check_werkzeug_password(credential.password_hash, password)
-        except (ValueError, TypeError):
-            return False
-    return False
-
-
 def authenticate(username: str, password: str) -> User | None:
     try:
-        _, key = normalize_imported_alias(username)
+        _, key = normalize_username(username)
     except ValueError:
         return None
     found = account_repository().find_login(key)
     if found is None:
         return None
-    user, legacy_items = found
-    if not user.is_active or user.merged_into_user_id is not None:
+    user = found
+    if not user.is_active:
         return None
     if user.password_hash:
         try:
@@ -109,32 +71,6 @@ def authenticate(username: str, password: str) -> User | None:
                 return user
         except Exception:  # An unknown/corrupt hash must behave like a failed login.
             return None
-    if any(verify_legacy_password(item, password) for item in legacy_items):
-        # A legacy password may predate the central 8-128 character policy.
-        # It has already been verified against the imported hash, so migrate it
-        # without rejecting the login and require the user to choose a compliant
-        # password before authorizing any application.
-        try:
-            validate_password(password)
-        except ValueError:
-            user.must_change_password = True
-        upgraded_hash = PASSWORD_HASH.hash(password)
-        repository = _security_repository()
-        repository.upgrade_password(
-            user.id,
-            upgraded_hash,
-            user.must_change_password,
-            actor_user_id=None,
-            ip_address=client_ip() if has_request_context() else "",
-        )
-        user.password_hash = upgraded_hash
-        if current_app.config.get("ACCOUNTS_DATABASE_BACKEND", "sqlite") != "d1":
-            audit("auth.legacy_password_upgraded", target=user)
-        # SQLite commits the unit of work here. D1 already committed its batch;
-        # its session facade must not be treated as a transaction boundary.
-        if current_app.config.get("ACCOUNTS_DATABASE_BACKEND", "sqlite") != "d1":
-            db.session.commit()
-        return user
     return None
 
 
@@ -222,7 +158,6 @@ def load_request_user() -> None:
         or item.idle_expires_at <= now
         or item.absolute_expires_at <= now
         or not item.user.is_active
-        or item.user.merged_into_user_id is not None
     ):
         return
     item.last_seen_at = now
@@ -302,6 +237,8 @@ def record_rate_event(action: str, subject: str, succeeded: bool) -> None:
 
 def audit(action: str, *, target: User | None = None, details: dict | None = None) -> None:
     actor = getattr(g, "current_user", None)
+    if has_request_context():
+        g.audit_action = action
     _security_repository().add_audit(
         actor.id if actor else None,
         target.id if target else None,

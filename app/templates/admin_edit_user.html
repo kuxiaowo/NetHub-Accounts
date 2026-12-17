@@ -3,7 +3,7 @@
 {% block content %}
 <section class="auth-card">
   <h1>{{ t("编辑用户") }}</h1>
-  <p><strong>{{ target.display_name }}</strong> · @{{ target.username }} · ID {{ target.id }}</p>
+  <p><strong>{{ target.nickname }}</strong> · @{{ target.username }} · ID {{ target.id }}</p>
   <form method="post" action="{{ url_for('web.admin_edit_user', user_id=target.id, **list_params) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>{{ t("临时密码") }}
@@ -14,6 +14,9 @@
       <button class="button" type="submit">{{ t("设置临时密码") }}</button>
       <a class="button secondary" href="{{ url_for('web.admin', _anchor='users', **list_params) }}">{{ t("返回用户列表") }}</a>
     </div>
+  </form>
+  <form action="{{url_for('web.reset_nickname',user_id=target.id)}}" method="post">
+    <input type="hidden" name="csrf_token" value="{{csrf_token()}}"><button class="button secondary">{{t("恢复默认昵称并取消待审核申请")}}</button>
   </form>
 </section>
 {% endblock %}

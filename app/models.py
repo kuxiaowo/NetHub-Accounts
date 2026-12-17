@@ -23,13 +23,6 @@ def utc_now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-class CommunityFeature(db.Model):
-    __tablename__ = "community_features"
-
-    name: Mapped[str] = mapped_column(String(32), primary_key=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
-
-
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
@@ -44,23 +37,15 @@ class User(TimestampMixin, db.Model):
     )
     username: Mapped[str] = mapped_column(String(64), nullable=False)
     username_key: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
-    display_name: Mapped[str] = mapped_column(String(80), nullable=False)
-    avatar_file: Mapped[str | None] = mapped_column(String(160))
-    avatar_updated_at: Mapped[datetime | None]
-    avatar_color: Mapped[str] = mapped_column(
-        String(7), nullable=False, default="#6366f1", server_default="#6366f1"
-    )
+    nickname: Mapped[str] = mapped_column(String(80), nullable=False)
     password_hash: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_system_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     terms_accepted_at: Mapped[datetime | None]
-    merged_into_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     email: Mapped[str | None] = mapped_column(String(254), unique=True)
     email_verified_at: Mapped[datetime | None]
     first_email_verified_at: Mapped[datetime | None]
-    invitation_suspended_until: Mapped[datetime | None]
-    invitation_suspended: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     banned_until: Mapped[datetime | None]
     ban_reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
@@ -81,20 +66,6 @@ class LoginAlias(TimestampMixin, db.Model):
     alias_key: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="central")
     user: Mapped[User] = relationship(back_populates="aliases", foreign_keys=[user_id])
-
-
-class LegacyCredential(TimestampMixin, db.Model):
-    __tablename__ = "legacy_credentials"
-    __table_args__ = (UniqueConstraint("source_app", "source_user_id"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    source_app: Mapped[str] = mapped_column(String(32), nullable=False)
-    source_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    login_alias_key: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
-    algorithm: Mapped[str] = mapped_column(String(32), nullable=False)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class WebSession(db.Model):
@@ -125,6 +96,7 @@ class OAuth2Client(OAuth2ClientMixin, TimestampMixin, db.Model):
     launch_uri: Mapped[str] = mapped_column(Text, nullable=False, default="")
     backchannel_logout_uri: Mapped[str] = mapped_column(Text, nullable=False, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    show_on_homepage: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     def check_client_secret(self, client_secret: str) -> bool:
         expected = "sha256$" + hashlib.sha256(client_secret.encode("utf-8")).hexdigest()
@@ -217,21 +189,6 @@ class BackchannelJob(db.Model):
     delivered_at: Mapped[datetime | None]
 
 
-class Invitation(db.Model):
-    __tablename__ = "invitations"
-    __table_args__ = (UniqueConstraint("inviter_id", "issued_day"),)
-    id: Mapped[int] = mapped_column(primary_key=True)
-    inviter_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
-    detached_at: Mapped[datetime | None]
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    issued_day: Mapped[str] = mapped_column(String(10), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(nullable=False)
-    revoked_at: Mapped[datetime | None]
-    redeemed_at: Mapped[datetime | None]
-    invitee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), unique=True)
-
-
 class EmailVerification(db.Model):
     __tablename__ = "_private_email_verifications"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -255,3 +212,21 @@ class EmailJob(db.Model):
     lease_until: Mapped[datetime | None]
     next_attempt_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     error_code: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+
+
+class NicknameRequest(db.Model):
+    __tablename__ = "nickname_requests"
+    __table_args__ = (
+        Index(
+            "one_pending_nickname", "user_id", unique=True, sqlite_where=db.text("status='pending'")
+        ),
+        db.CheckConstraint("status IN ('pending','approved','rejected','cancelled')"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    nickname: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
+    decided_at: Mapped[datetime | None]
+    reviewer_sub: Mapped[str | None] = mapped_column(String(36))
+    reason: Mapped[str] = mapped_column(String(300), default="")
